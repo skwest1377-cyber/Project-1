@@ -1,0 +1,208 @@
+{
+  "file": "Pacific_Rift_120x96.png",
+  "format": "RGBA8888",
+  "direction": "right",
+  "cell": {
+    "width": 120,
+    "height": 96
+  },
+  "grid": {
+    "columns": 5,
+    "rows": 2,
+    "padding": 0,
+    "spacing": 0
+  },
+  "pivotTopLeftPx": {
+    "x": 60,
+    "y": 90
+  },
+  "pivotBottomLeftNormalized": {
+    "x": 0.5,
+    "y": 0.0625
+  },
+  "sequence": [
+    "idle",
+    "blink",
+    "run",
+    "jump",
+    "crouch"
+  ],
+  "rows": [
+    "Bradley",
+    "Hikari"
+  ],
+  "frames": {
+    "Bradley_idle": {
+      "file": "Bradley/Bradley_idle.png",
+      "rect": {
+        "x": 0,
+        "y": 0,
+        "w": 120,
+        "h": 96
+      },
+      "opaqueBoundsInCell": {
+        "x": 40,
+        "y": 10,
+        "w": 58,
+        "h": 80
+      }
+    },
+    "Bradley_blink": {
+      "file": "Bradley/Bradley_blink.png",
+      "rect": {
+        "x": 120,
+        "y": 0,
+        "w": 120,
+        "h": 96
+      },
+      "opaqueBoundsInCell": {
+        "x": 40,
+        "y": 10,
+        "w": 58,
+        "h": 80
+      }
+    },
+    "Bradley_run": {
+      "file": "Bradley/Bradley_run.png",
+      "rect": {
+        "x": 240,
+        "y": 0,
+        "w": 120,
+        "h": 96
+      },
+      "opaqueBoundsInCell": {
+        "x": 32,
+        "y": 19,
+        "w": 66,
+        "h": 71
+      }
+    },
+    "Bradley_jump": {
+      "file": "Bradley/Bradley_jump.png",
+      "rect": {
+        "x": 360,
+        "y": 0,
+        "w": 120,
+        "h": 96
+      },
+      "opaqueBoundsInCell": {
+        "x": 42,
+        "y": 9,
+        "w": 47,
+        "h": 81
+      }
+    },
+    "Bradley_crouch": {
+      "file": "Bradley/Bradley_crouch.png",
+      "rect": {
+        "x": 480,
+        "y": 0,
+        "w": 120,
+        "h": 96
+      },
+      "opaqueBoundsInCell": {
+        "x": 34,
+        "y": 33,
+        "w": 64,
+        "h": 57
+      }
+    },
+    "Hikari_idle": {
+      "file": "Hikari/Hikari_idle.png",
+      "rect": {
+        "x": 0,
+        "y": 96,
+        "w": 120,
+        "h": 96
+      },
+      "opaqueBoundsInCell": {
+        "x": 24,
+        "y": 9,
+        "w": 82,
+        "h": 81
+      }
+    },
+    "Hikari_blink": {
+      "file": "Hikari/Hikari_blink.png",
+      "rect": {
+        "x": 120,
+        "y": 96,
+        "w": 120,
+        "h": 96
+      },
+      "opaqueBoundsInCell": {
+        "x": 24,
+        "y": 9,
+        "w": 82,
+        "h": 81
+      }
+    },
+    "Hikari_run": {
+      "file": "Hikari/Hikari_run.png",
+      "rect": {
+        "x": 240,
+        "y": 96,
+        "w": 120,
+        "h": 96
+      },
+      "opaqueBoundsInCell": {
+        "x": 7,
+        "y": 16,
+        "w": 102,
+        "h": 74
+      }
+    },
+    "Hikari_jump": {
+      "file": "Hikari/Hikari_jump.png",
+      "rect": {
+        "x": 360,
+        "y": 96,
+        "w": 120,
+        "h": 96
+      },
+      "opaqueBoundsInCell": {
+        "x": 14,
+        "y": 9,
+        "w": 89,
+        "h": 81
+      }
+    },
+    "Hikari_crouch": {
+      "file": "Hikari/Hikari_crouch.png",
+      "rect": {
+        "x": 480,
+        "y": 96,
+        "w": 120,
+        "h": 96
+      },
+      "opaqueBoundsInCell": {
+        "x": 16,
+        "y": 30,
+        "w": 91,
+        "h": 60
+      }
+    }
+  },
+  "loops": {
+    "Bradley_idle": {
+      "frames": [
+        "Bradley_idle",
+        "Bradley_blink"
+      ],
+      "ms": [
+        3150,
+        105
+      ]
+    },
+    "Hikari_idle": {
+      "frames": [
+        "Hikari_idle",
+        "Hikari_blink"
+      ],
+      "ms": [
+        2410,
+        115
+      ]
+    }
+  }
+}

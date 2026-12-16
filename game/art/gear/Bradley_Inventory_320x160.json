@@ -1,0 +1,130 @@
+{
+  "texture": "Bradley_Inventory_320x160.png",
+  "format": "RGBA8888",
+  "origin": "top-left",
+  "layout": {
+    "rows": [
+      "R",
+      "L"
+    ],
+    "columns": [
+      "MK18",
+      "SIG SAUER P226",
+      "Ontario MK3"
+    ],
+    "cell": {
+      "width": 320,
+      "height": 160
+    },
+    "spacing": 0,
+    "margin": 0
+  },
+  "anchorNormalized": {
+    "x": 0.5,
+    "y": 0.5
+  },
+  "frames": {
+    "MK18_R": {
+      "name": "MK18",
+      "direction": "R",
+      "source": "PNG/MK18_R.png",
+      "rect": {
+        "x": 0,
+        "y": 0,
+        "w": 320,
+        "h": 160
+      },
+      "boundsInCell": {
+        "x": 16,
+        "y": 33,
+        "w": 288,
+        "h": 93
+      }
+    },
+    "MK18_L": {
+      "name": "MK18",
+      "direction": "L",
+      "source": "PNG/MK18_L.png",
+      "rect": {
+        "x": 0,
+        "y": 160,
+        "w": 320,
+        "h": 160
+      },
+      "boundsInCell": {
+        "x": 16,
+        "y": 33,
+        "w": 288,
+        "h": 93
+      }
+    },
+    "SIG_SAUER_P226_R": {
+      "name": "SIG SAUER P226",
+      "direction": "R",
+      "source": "PNG/SIG_SAUER_P226_R.png",
+      "rect": {
+        "x": 320,
+        "y": 0,
+        "w": 320,
+        "h": 160
+      },
+      "boundsInCell": {
+        "x": 74,
+        "y": 17,
+        "w": 172,
+        "h": 125
+      }
+    },
+    "SIG_SAUER_P226_L": {
+      "name": "SIG SAUER P226",
+      "direction": "L",
+      "source": "PNG/SIG_SAUER_P226_L.png",
+      "rect": {
+        "x": 320,
+        "y": 160,
+        "w": 320,
+        "h": 160
+      },
+      "boundsInCell": {
+        "x": 74,
+        "y": 17,
+        "w": 172,
+        "h": 125
+      }
+    },
+    "Ontario_MK3_R": {
+      "name": "Ontario MK3",
+      "direction": "R",
+      "source": "PNG/Ontario_MK3_R.png",
+      "rect": {
+        "x": 640,
+        "y": 0,
+        "w": 320,
+        "h": 160
+      },
+      "boundsInCell": {
+        "x": 34,
+        "y": 46,
+        "w": 252,
+        "h": 67
+      }
+    },
+    "Ontario_MK3_L": {
+      "name": "Ontario MK3",
+      "direction": "L",
+      "source": "PNG/Ontario_MK3_L.png",
+      "rect": {
+        "x": 640,
+        "y": 160,
+        "w": 320,
+        "h": 160
+      },
+      "boundsInCell": {
+        "x": 34,
+        "y": 46,
+        "w": 252,
+        "h": 67
+      }
+    }
+  }
+}
