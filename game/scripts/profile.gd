@@ -8,7 +8,7 @@ const V3_PATH := "user://campaign_v3.json"
 const PREVIOUS_PATH := "user://campaign_v2.json"
 const LEGACY_PATH := "user://campaign.json"
 const ICE_ID := 22
-const SETTINGS := ["music","sounds","voices","text_speed","shake_power","tips","fullscreen","shake","flash","impact","toggle_crouch","binds"]
+const SETTINGS := ["music","sounds","voices","text_speed","shake_power","tips","fullscreen","shake","flash","impact","toggle_crouch","binds","control_mode"]
 var path := DEFAULT_PATH
 var valid := false
 var data := {}
@@ -24,7 +24,7 @@ func initial() -> Dictionary:
 		"colors":[0,0], "support":0, "ice":false, "owned":Equipment.STARTER.duplicate(),
 		"sockets":Equipment.defaults(), "presets":[[[],[],[]],[[],[],[]]],
 		"voices":6,"tips":true,"text_speed":20,"shake_power":100,"music":6, "sounds":7, "fullscreen":false, "shake":true, "flash":true,
-		"impact":true, "toggle_crouch":false, "binds":{},
+		"impact":true, "toggle_crouch":false, "binds":{}, "control_mode":0,
 		"run":{}, "last_id":"", "extracts":0
 	}
 
@@ -90,6 +90,7 @@ func _restore(source:Dictionary,legacy:bool) -> void:
 						data[key][i]=clampi(v,0,2 if key=="colors" else 9999999)
 			_:
 				data[key]=source[key]
+	if data.control_mode>2: data.control_mode=0
 	data.cleared=mini(data.cleared,14)
 	data.mark=clampi(data.mark,1,mini(14,data.cleared+1))
 	data.music=mini(10,data.music)

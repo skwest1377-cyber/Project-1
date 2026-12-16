@@ -87,10 +87,24 @@ var info_tab:=0
 var codex_page:=0
 var hover_mouse:=-1
 
+var pad=preload("res://scripts/touch_pad.gd").new()
+var auto_touch:=false
+
+func _detect_touch() -> bool:
+	if OS.has_feature("web"):
+		# A touch-capable laptop with a primary mouse should keep desktop controls.
+		return OS.has_feature("web_android") or OS.has_feature("web_ios") or JavaScriptBridge.eval("navigator.maxTouchPoints > 0 && window.matchMedia('(pointer: coarse)').matches")==true
+	return OS.has_feature("mobile")
+
+func touch_enabled() -> bool:
+	return auto_touch if p.get("control_mode",0)==0 else p.control_mode==2
+
 func _ready() -> void:
+	pad.pressed.connect(_pad_pressed)
+	auto_touch=_detect_touch()
 	testing=OS.get_cmdline_user_args().has("--verify")
 	Engine.max_fps=60
-	get_window().min_size=Vector2i(800,450)
+	if not OS.has_feature("web"): get_window().min_size=Vector2i(800,450)
 	get_window().title="태평양의 균열   |   PACIFIC RIFT    •    ALPHA "+VERSION+"    •    전선 보급"
 	texture_filter=CanvasItem.TEXTURE_FILTER_NEAREST
 	if testing: save.path="user://verification_04.json"
@@ -126,6 +140,7 @@ func _ready() -> void:
 		qa_script.call_deferred("run",self)
 
 func _notification(what:int) -> void:
+	if what==NOTIFICATION_APPLICATION_FOCUS_OUT: pad.clear()
 	if what==NOTIFICATION_APPLICATION_FOCUS_OUT and screen in LIVE and not testing:
 		_pause()
 	if what==NOTIFICATION_WM_CLOSE_REQUEST and screen in LIVE: _checkpoint()
@@ -141,7 +156,9 @@ func _env(zone:int) -> void:
 	if zone>=0: scenery.camera_view(0,0,640)
 
 func _show(next:String) -> void:
+	pad.clear()
 	screen=next
+	if next=="play": fight.pad=pad if touch_enabled() else null
 	age=0
 	focus=0
 	keyboard=true
@@ -418,6 +435,10 @@ func _act(id:String) -> void:
 			p[key]=clampi(p[key]+arg,0,10)
 			snd.level(p)
 			save.store()
+		"controls":
+			if arg==0: auto_touch=_detect_touch()
+			p.control_mode=arg
+			save.store()
 		"shake","toggle_crouch","flash","impact","tips":
 			p[id]=not p[id]
 			save.store()
@@ -426,7 +447,28 @@ func _act(id:String) -> void:
 			DisplayServer.window_set_mode(DisplayServer.WINDOW_MODE_FULLSCREEN if p.fullscreen else DisplayServer.WINDOW_MODE_WINDOWED)
 			save.store()
 
+func _pad_pressed(key:int) -> void:
+	if screen=="play" and key not in [KEY_I,KEY_G,KEY_ESCAPE]:
+		fight.pad_press(key)
+		return
+	var event:=InputEventKey.new()
+	event.physical_keycode=Keys.code(p,key)
+	event.pressed=true
+	_input(event)
+
 func _input(e:InputEvent) -> void:
+	if e is InputEventScreenTouch or e is InputEventScreenDrag:
+		get_viewport().set_input_as_handled()
+		if touch_enabled() and screen in ["play","lobby"] and pad.handle(e,screen=="play"):
+			return
+		# Route menu taps once, without creating a global held mouse button.
+		if e is InputEventScreenTouch and e.pressed and not e.canceled and screen!="play":
+			var click:=InputEventMouseButton.new()
+			click.position=e.position
+			click.button_index=MOUSE_BUTTON_LEFT
+			click.pressed=true
+			_input(click)
+		return
 	if e is InputEventMouseMotion:
 		keyboard=false
 		if screen=="title" and not buttons.any(func(b): return b[0].has_point(get_local_mouse_position())):
@@ -519,7 +561,7 @@ func _process(dt:float) -> void:
 	if screen=="cards" and fight.station!=p.run.get("station",-1): _resume()
 	note_clock=maxf(note_clock-dt,0.0)
 	if screen=="lobby":
-		var axis=int(Keys.held(p,KEY_D) or Input.is_key_pressed(KEY_RIGHT))-int(Keys.held(p,KEY_A) or Input.is_key_pressed(KEY_LEFT))
+		var axis=int(pad.held.has(KEY_D) or Keys.held(p,KEY_D) or Input.is_key_pressed(KEY_RIGHT))-int(pad.held.has(KEY_A) or Keys.held(p,KEY_A) or Input.is_key_pressed(KEY_LEFT))
 		if axis!=0: target=-1
 		if target>=0:
 			axis=signi(roundi(SPOTS[target]-location))
@@ -694,11 +736,14 @@ func _lobby_screen() -> void:
 	_rect(0,614,1280,2,BORDER)
 	_portrait(lead,Rect2(30,627,78,78))
 	_txt(125,636,NAMES[lead],23,WHITE,true)
-	_txt(125,671,Keys.label(p,KEY_TAB)+"   선발 교대",16,CYAN)
-	_txt(348,635,"%s / %s  이동      %s  이용      M  지도      %s  장비"%[Keys.label(p,KEY_A),Keys.label(p,KEY_D),Keys.label(p,KEY_W),Keys.label(p,KEY_I)],18,WHITE,false,540)
-	_txt(348,671,"표지판을 클릭해 이동     /     지원    "+TOOLS[p.support],16,SOFT)
-	_btn(918,641,145,50,"H   조작법","guide",0,18)
-	_btn(1075,641,171,50,"ESC   설정","settings",0,18)
+	if touch_enabled():
+		_txt(125,671,"선발 대원",16,CYAN)
+	else:
+		_txt(125,671,Keys.label(p,KEY_TAB)+"   선발 교대",16,CYAN)
+		_txt(348,635,"%s / %s  이동      %s  이용      M  지도      %s  장비"%[Keys.label(p,KEY_A),Keys.label(p,KEY_D),Keys.label(p,KEY_W),Keys.label(p,KEY_I)],18,WHITE,false,540)
+		_txt(348,671,"표지판을 클릭해 이동     /     지원    "+TOOLS[p.support],16,SOFT)
+	_btn(918,641,145,50,"조작법" if touch_enabled() else "H   조작법","guide",0,18)
+	_btn(1075,641,171,50,"설정" if touch_enabled() else "ESC   설정","settings",0,18)
 
 func _map_screen() -> void:
 	if operations.op:
@@ -753,6 +798,9 @@ func _brief() -> void:
 	_txt(195,292,"위협 개체     "+Atlas.BOSSES[sector-1]+"       /       연합 지원     "+TOOLS[p.support],20,CYAN,false,886)
 	_rect(195,349,884,1,BORDER)
 	var controls=["수송진에서 %s 1초   ·   20초 방어 후 철수   /   이동 중 이전 지역으로 복귀 가능"%_key(KEY_W),"%s   실시간 가방      %s   특성 선택      %s   엄폐      %s   넘기      %s   교대"%[_key(KEY_I),_key(KEY_G),_key(KEY_CTRL),_key(KEY_SPACE),_key(KEY_TAB)],"보급지 5곳에서 탄창과 부품을 받으세요. 가방을 열어도 전투는 계속됩니다."]
+	if touch_enabled():
+		controls[0]="수송진에서 이용 1초   ·   20초 방어 후 철수   /   쓰러진 동료 옆에서 이용 2초"
+		controls[1]="화면을 눌러 공격하고 드래그로 조준하세요. 더보기에서 장비와 동료 명령을 선택하세요."
 	for i in 3: _txt(195,374+i*39,controls[i],20,WHITE,false,884)
 	_txt(406,540,"선발   /   "+NAMES[lead],17,SOFT)
 	_btn(762,518,317,65,"작전 개시    >", "start",1,26)
@@ -883,7 +931,7 @@ func _pair(a:int,b:int) -> String:
 func _settings() -> void:
 	_frame("설정","SYSTEM    /    OPTIONS")
 	for i in 2:
-		var y=183+i*56
+		var y=176+i*50
 		var v=p.music if i==0 else p.sounds
 		var id="music/" if i==0 else "volume/"
 		_txt(133,y+11,"배경 음악" if i==0 else "효과음",21,WHITE,true)
@@ -891,9 +939,9 @@ func _settings() -> void:
 		for n in 10: _rect(575+n*42,y+11,34,21,GOLD if n<v else LITE)
 		_btn(1009,y,60,43,"+",id+"1")
 		_txt(1090,y+12,str(v*10)+"%",18,SOFT)
-	_rect(108,301,1064,1,BORDER)
+	_rect(108,275,1064,1,BORDER)
 	for i in 6:
-		var y=320+57*int(i/2)
+		var y=284+50*int(i/2)
 		var x=132+540*(i%2)
 		_txt(x,y+11,["전체 화면   F11","화면 흔들림","섬광 효과","타격 순간 정지","웅크리기 방식","조작키 설정"][i],20,WHITE,true)
 		var id=["fullscreen","shake","flash","impact","toggle_crouch","bindings"][i]
@@ -902,6 +950,10 @@ func _settings() -> void:
 		if i==4: txt="전환" if value else "누르고 있기"
 		if i==5: txt="변경하기  >"
 		_btn(x+276,y,181,43,txt,id,3 if value or i==5 else 0,18)
+	_txt(132,449,"조작 방식",20,WHITE,true)
+	var modes=["자동  ·  "+("터치" if auto_touch else "PC"),"키보드 · 마우스","터치"]
+	for i in 3:
+		_btn(408+245*i,436,231,51,modes[i],"controls/"+str(i),1 if p.control_mode==i else 0,19)
 	if previous=="lobby":
 		_btn(133,510,200,51,"메인 화면","title")
 		_btn(350,510,200,51,"게임 종료","exit")
@@ -1013,6 +1065,7 @@ func _draw() -> void:
 		"pause": _pause_screen()
 		"result": _result()
 	if screen in LIVE or screen in ["lobby","ending"]: comm.draw(self)
+	if screen in ["play","lobby"] and touch_enabled(): pad.draw(self,screen=="play")
 	if screen!="play":
 		Input.set_default_cursor_shape(Input.CURSOR_ARROW if hover=="" else Input.CURSOR_POINTING_HAND)
 	if screen=="cards" and not save.problem: return

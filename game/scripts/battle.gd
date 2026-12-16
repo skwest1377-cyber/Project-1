@@ -50,6 +50,14 @@ var zoom:=0.8
 var view_width:=800.0
 var view:=Vector2.ZERO
 var draw_scale:=1.0
+var pad
+func _held(key:int) -> bool:
+	return (pad!=null and pad.held.has(key)) or Keys.held(profile,key)
+
+func pad_press(key:int) -> void:
+	if started and not done and not waiting and not autoplay and not ui_open and delay<=0:
+		input_edges[key]=true
+
 var mouse_blocked:=false
 var ui_open:=false:
 	set(value):
@@ -288,6 +296,7 @@ func _visible(x:float, margin:=0.0)->bool:
 	return x>=view.x+margin and x<=view.x+view_width-margin
 
 func _label(key:int) -> String:
+	if pad!=null and key==KEY_W: return "이용"
 	return Keys.label(profile,key)
 
 func set_autoplay(enabled: bool) -> void:
@@ -340,7 +349,9 @@ func _process(dt: float) -> void:
 	if ui_open: input_edges.clear()
 	if mouse_blocked and not Input.is_mouse_button_pressed(MOUSE_BUTTON_LEFT) and not Input.is_mouse_button_pressed(MOUSE_BUTTON_RIGHT):
 		mouse_blocked=false
-	if not autoplay:
+	if pad!=null:
+		pointer=pad.pointer
+	elif not autoplay:
 		pointer = get_local_mouse_position().clamp(Vector2.ZERO,Vector2(639,359))
 	var remaining := minf(dt, 0.1)
 	while remaining > 0.00001 and not done and not waiting:
@@ -396,7 +407,7 @@ func _tick(dt: float) -> void:
 	_hero(ally, false, dt, cursor)
 	h.rescue=false
 	ally.rescue=false
-	if ally.hp <= 0 and revives > 0 and absf(h.x-ally.x) <= 51 and h.y >= GROUND-6 and h.vault<=0 and (autoplay or not ui_open and Keys.held(profile,KEY_W)):
+	if ally.hp <= 0 and revives > 0 and absf(h.x-ally.x) <= 51 and h.y >= GROUND-6 and h.vault<=0 and (autoplay or not ui_open and _held(KEY_W)):
 		h.rescue=true
 		rescue += dt
 		if rescue >= 2:
@@ -562,7 +573,7 @@ func _advance(dt:float)->void:
 	if extracting:
 		_evacuate(dt)
 		return
-	if at_extraction() and h.y>=GROUND-2 and not h.rescue and not ui_open and (Keys.held(profile,KEY_W) or autoplay and auto_extract>0 and absf(h.x-Route.EXTRACTIONS[auto_extract-1])<=54):
+	if at_extraction() and h.y>=GROUND-2 and not h.rescue and not ui_open and (_held(KEY_W) or autoplay and auto_extract>0 and absf(h.x-Route.EXTRACTIONS[auto_extract-1])<=54):
 		request_timer+=dt
 		if request_timer>=1.0:
 			escape_point=0 if h.x<LENGTH*0.5 else 1
@@ -783,7 +794,7 @@ func _shortcut(h:Dictionary,held:bool,intent:Dictionary)->bool:
 
 func _direct(h:Dictionary, intent:Dictionary) -> void:
 	if ui_open:
-		intent.dir=int(Keys.held(profile,KEY_D))-int(Keys.held(profile,KEY_A))
+		intent.dir=int(_held(KEY_D))-int(_held(KEY_A))
 		intent.crouch=h.crouch
 		h.queued=""
 		return
@@ -798,19 +809,19 @@ func _direct(h:Dictionary, intent:Dictionary) -> void:
 		h.mode=1-h.mode
 		_say("연속 공격" if h.mode==0 else "단발 공격",1.0)
 		sound.emit("command")
-	intent.dir=int(Keys.held(profile,KEY_D))-int(Keys.held(profile,KEY_A))
+	intent.dir=int(_held(KEY_D))-int(_held(KEY_A))
 	intent.jump=input_edges.has(KEY_SPACE)
 	intent.dodge=input_edges.has(KEY_SHIFT)
 	if profile.get("toggle_crouch",false):
 		if input_edges.has(KEY_CTRL): h.latch=not h.latch
 		intent.crouch=h.latch
 	else:
-		intent.crouch=Keys.held(profile,KEY_CTRL) or input_edges.has(KEY_CTRL)
+		intent.crouch=_held(KEY_CTRL) or input_edges.has(KEY_CTRL)
 	if mouse_blocked: return
-	var right:=Input.is_mouse_button_pressed(MOUSE_BUTTON_RIGHT) or input_edges.has(MOUSE_BUTTON_RIGHT)
+	var right:bool=(pad!=null and pad.held.has(MOUSE_BUTTON_RIGHT)) or Input.is_mouse_button_pressed(MOUSE_BUTTON_RIGHT) or input_edges.has(MOUSE_BUTTON_RIGHT)
 	var left_click:=input_edges.has(MOUSE_BUTTON_LEFT)
-	var primary:=Input.is_mouse_button_pressed(MOUSE_BUTTON_LEFT) or left_click
-	var special:=Keys.held(profile,KEY_F) or input_edges.has(KEY_F)
+	var primary:bool=(pad!=null and pad.held.has(MOUSE_BUTTON_LEFT)) or Input.is_mouse_button_pressed(MOUSE_BUTTON_LEFT) or left_click
+	var special:=_held(KEY_F) or input_edges.has(KEY_F)
 	if _shortcut(h,special if h.id==0 else right,intent): return
 	if h.switch_time>0: return
 	if h.id==0:
