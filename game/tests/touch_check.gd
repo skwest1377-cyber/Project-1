@@ -17,6 +17,11 @@ func run():
 	game.snd.solo_test=true
 	root.add_child(game)
 	await process_frame
+	game.auto_touch=false
+	game._act("controls/0")
+	tap(0,Vector2(1,1))
+	tap(0,Vector2(1,1),false)
+	assert(game.touch_enabled())
 	game._act("controls/2")
 	game._new()
 	assert(game.touch_enabled())
@@ -38,7 +43,8 @@ func run():
 	assert(game.screen=="pause" and game.pad.held.is_empty())
 	game._act("controls/1")
 	game._resume()
-	assert(fight.pad==null)
+	tap(0,Vector2(220,584))
+	assert(fight.pad==null and not game.touch_enabled())
 	game._end_combat()
 	game.queue_free()
 	await process_frame

@@ -436,7 +436,7 @@ func _act(id:String) -> void:
 			snd.level(p)
 			save.store()
 		"controls":
-			if arg==0: auto_touch=_detect_touch()
+			if arg==0: auto_touch=auto_touch or _detect_touch()
 			p.control_mode=arg
 			save.store()
 		"shake","toggle_crouch","flash","impact","tips":
@@ -459,6 +459,10 @@ func _pad_pressed(key:int) -> void:
 func _input(e:InputEvent) -> void:
 	if e is InputEventScreenTouch or e is InputEventScreenDrag:
 		get_viewport().set_input_as_handled()
+		# Some browsers report a fine pointer even on touch screens.
+		if e is InputEventScreenTouch and e.pressed and not e.canceled:
+			auto_touch=true
+			if screen=="play" and touch_enabled(): fight.pad=pad
 		if touch_enabled() and screen in ["play","lobby"] and pad.handle(e,screen=="play"):
 			return
 		# Route menu taps once, without creating a global held mouse button.
@@ -727,7 +731,7 @@ func _lobby_screen() -> void:
 		var y=296 if not onspot else 273+int(sin(time*3)*4)
 		var r=Rect2(x-80,y,160,47)
 		_slab(r,color if onspot else Color("07162aeb"),color if hot or onspot or i==2 else BORDER,7)
-		_txt(x-77,y+12,(Keys.label(p,KEY_W)+"   " if onspot else "")+FACILITIES[i],22,INK if onspot else color,true,154,1)
+		_txt(x-77,y+12,(Keys.label(p,KEY_W)+"   " if onspot and not touch_enabled() else "")+FACILITIES[i],22,INK if onspot else color,true,154,1)
 		if onspot:
 			draw_colored_polygon(PackedVector2Array([Vector2(x-9,y+53),Vector2(x+9,y+53),Vector2(x,y+63)]),color)
 		else: _rect(x-1,y+47,2,18,color)
