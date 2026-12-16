@@ -121,6 +121,11 @@ func draw(canvas:Node2D, in_battle:bool) -> void:
 		var edge := Color("ffcf71") if key in [KEY_W,MOUSE_BUTTON_LEFT] else Color("68f5ed")
 		canvas.draw_circle(point,radius,edge if active else Color("07162ab0"),true,-1,true)
 		canvas.draw_arc(point,radius,0,TAU,48,edge,3 if active else 2,true)
+		if key in [KEY_A,KEY_D]:
+			var tip:=Vector2(radius*0.35 if key==KEY_D else -radius*0.35,0)
+			var side:=Vector2(0,radius*0.4)
+			canvas.draw_colored_polygon(PackedVector2Array([point+tip,point-tip+side,point-tip-side]),Color("091323") if active else Color.WHITE)
+			continue
 		var label:String = "닫기" if key == MORE and _expanded else button[1]
 		var size := 31 if radius > 50 else 22
 		canvas._txt(point.x-radius+4,point.y-size*0.65,label,size,Color("091323") if active else Color.WHITE,true,radius*2-8,1)
