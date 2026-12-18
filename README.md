@@ -1,3 +1,13 @@
+# Pacific Rift · 웹 ALPHA 0.5.0 전선의 주파수
+
+[게임 실행](https://pacific-rift.vercel.app) · [0.5.0 변경 사항](CHANGELOG_0.5.0.md)
+
+웹 버전은 원본 Windows 배포판의 Godot 4.8 게임 데이터와 `web050/`의 터치 조작 코드를 사용합니다. 설정 오른쪽 위에서 자동, 키보드·마우스, 터치 중 하나를 고르면 브라우저에 저장됩니다. Windows 전용 FFmpeg와 로컬 음악 폴더 연동은 웹에서 지원하지 않습니다.
+
+웹 빌드를 재생성하려면 저장소 루트에서 `python3 web050/build.py /경로/PacificRift_Play_0.5.0.zip`을 실행하세요. 원본 ZIP은 별도 보관합니다. 스크립트는 파일 해시를 검증하고 실행 파일에서 게임 데이터만 읽습니다. 변경된 `docs/`를 main에 올리면 Vercel이 게시합니다.
+
+아래 자료와 `game/` 편집 프로젝트는 이전 0.4.0 버전입니다. 0.5.0 웹 빌드를 이 프로젝트로 덮어쓰지 마세요.
+
 # Pacific Rift · ALPHA 0.4.0
 
 Godot 4.8 stable, Windows x86-64. `game/project.godot`를 열어 F5로 실행합니다. 내보내기 템플릿을 설치하고 Windows Desktop을 선택하면 단일 EXE로 배포할 수 있습니다. 새 프로젝트 폴더에서 내보낼 때 출력 폴더를 먼저 만드세요.
