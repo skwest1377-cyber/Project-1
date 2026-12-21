@@ -137,7 +137,8 @@ func _migration_keys(base:String) -> void:
 		if index>=1: row.binds[str(KEY_CTRL)]=KEY_G
 		if index>=2: row.binds[str(KEY_SHIFT)]=KEY_P
 		if index>=3: row.binds[str(KEY_I)]=KEY_K
-		var expected:int=[KEY_G,KEY_P,KEY_K,KEY_J][index]
+		# A newly added radio reserves J unless it was already bound in the old save.
+		var expected:int=[KEY_G,KEY_P,KEY_K,KEY_L][index]
 		_write(slot+".previous",JSON.stringify(row))
 		var c:=Campaign.new()
 		c.path=slot
@@ -241,7 +242,7 @@ func _initialize():
 	var acquired:={}
 	require(Equipment.CAPACITY==[22,12] and Equipment.mag_id(1,10)==-1,"v4 default capacities")
 	require(Equipment.EFFECTS[1]=={"focus":15,"lead":-5} and Equipment.EFFECTS[2]=={"lead":20,"focus":-15} and Equipment.EFFECTS[15]=={"focus":10,"dodge":-5},"optic tradeoffs")
-	for id in 22:
+	for id in Equipment.CATALOG:
 		var slot:=Equipment.weapon(id)
 		var socket:=Equipment.socket_of(id)
 		require(not Equipment.title(id).is_empty() and not Equipment.description(id).is_empty(),"item label "+str(id))
@@ -270,7 +271,7 @@ func _initialize():
 		var d:int=Equipment.defaults()[slot][socket]
 		require(b.equip(slot,socket,d) and b.data.sockets[slot][socket]==d,"detach "+str(id))
 		acquired[id]=true
-	require(b.data.owned.size()==22 and acquired.size()==22,"all 22 items")
+	require(b.data.owned.size()==21 and acquired.size()==21,"all 21 items")
 	require(not b.equip(0,0,-1) and b.equip(0,4,-1) and b.equip(1,2,-1),"empty socket rules")
 	for n in 3:
 		require(b.equip(0,0,n) and b.equip(1,0,14+n%2) and b.save_preset(0,n),"save preset "+str(n))
@@ -281,7 +282,7 @@ func _initialize():
 	b.data.bonus={"move":8}
 	require(is_equal_approx(Equipment.stat(b.data,0,"move",100.0),106.92),"add equipment deltas before temporary effect")
 	require(is_equal_approx(Equipment.stat(b.data,2,"move",100.0),108.0),"no sockets still receive perk")
-	b.data.run={"id":"r-007","stage":2,"ticks":1.25,"bag":[2,19],"bonus":{"move":8},"route":[{"choices":[1,4,7]}]}
+	b.data.run={"id":"r-007","stage":2,"ticks":1.25,"bag":[2,18],"bonus":{"move":8},"route":[{"choices":[1,4,7]}]}
 	b.data.binds={"jump":32,"crouch":83}
 	b.data.toggle_crouch=true
 	b.data.flash=false
@@ -361,7 +362,7 @@ func _armory(path:String) -> void:
 	await _refresh(g)
 	require(g.buttons.size()==2,"overwrite confirmation modal")
 	g._act("arm/replace")
-	g.p.owned=range(22)
+	g.p.owned=Equipment.CATALOG.duplicate()
 	for i in 5:
 		g._act("arm/item/"+str(i))
 		await _refresh(g)
@@ -381,7 +382,7 @@ func _armory(path:String) -> void:
 	require(g.p.sockets[0][0]==0 and 1 in g.p.owned,"unequip retained ownership")
 	g._act("arm/close")
 	g._facility(1)
-	for id in [0,4,11,12,19,20,21,22]:
+	for id in [0,4,11,12,18,20,21,22]:
 		g._act("arm/shop_pick/"+str(id))
 		await _refresh(g)
 	g.free()

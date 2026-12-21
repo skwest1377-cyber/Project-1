@@ -4,6 +4,8 @@ extends RefCounted
 ## These are background meshes only, independent of decisions in the fight.
 const AIR := ["AH-64", "UH-60", "Police helicopter", "F-22", "F-35", "F-15", "F-16", "F/A-18", "A-10"]
 const ROAD := ["M1A2", "M1128", "MRAP", "JLTV", "Mondeo Police", "Explorer Police Interceptor", "Tahoe", "Durango", "SWAT"]
+const LAMPS := [Vector2(100,-18), Vector2(84,-20), Vector2(85,-20), Vector2(71,-20),
+	Vector2(74,-15), Vector2(75,-15), Vector2(76,-15), Vector2(75,-15), Vector2(82,-20)]
 const SEA := ["Gerald R. Ford", "Arleigh Burke", "Aegis cruiser", "Transport", "Frigate"]
 # Each row selects a low aircraft, a high aircraft, a convoy and parked vehicles.
 const CAST := [
@@ -284,6 +286,10 @@ func _convoy(cast:Array)->void:
 			_place(142+i*596,240,.68,face)
 			_motion(cast[3] if i else cast[2],frame,true)
 		_flush(.79,speed,0,frame,8)
+	for i in 2:
+		_place(142+i*596,240,.68,face)
+		_lights(cast[3] if i else cast[2])
+	st._flush(.79,speed,0.0,true)
 	st._z=-1370.0
 	for i in 2:
 		_place(420+i*634,255,.97,1 if i==0 else -1)
@@ -294,6 +300,25 @@ func _convoy(cast:Array)->void:
 			_place(420+i*634,255,.97,1 if i==0 else -1)
 			_motion(cast[i+3],frame,false)
 		_flush(.934,0,0,frame,5)
+	for i in 2:
+		_place(420+i*634,255,.97,1 if i==0 else -1)
+		_lights(cast[i+3])
+	st._flush(.934,0.0,0.0,true)
+
+# Keep the soft spill and the point light on the same parallax/speed as
+# each set of headlights. Road glare is strongest on the wet night maps.
+func _lights(t:int)->void:
+	var lamp:Vector2=LAMPS[t]
+	var front:=ox+dx*lamp.x*k
+	var hue:=_mix(sun,0xffe8cd,0.81)
+	var power:=0.44 if zone in [5,8,9,12,14] else 0.29
+	st._bloom(front,oy+lamp.y*k,12*k,hue,power,0.72)
+	st._bloom(front+dx*15*k,oy-3*k,26*k,hue,power*0.54,0.14)
+	if t>=4:
+		var x:=ox+dx*(32 if t==8 else 24)*k
+		var y:=oy+(-29 if t==4 else (-46 if t==8 else -35))*k
+		st._bloom(x,y,16*k,0xff3f44,0.32,0.87)
+		st._bloom(x+dx*12*k,y,16*k,0x32acff,0.32,0.87)
 
 func _axles(t:int)->Array:
 	match t:
@@ -446,8 +471,8 @@ func _mark(x:int,y:int,c:int,swat:bool)->void:
 		x+=4
 
 func _motion(t:int,frame:int,moving:bool)->void:
-	var y:int=[-18,-20,-20,-20,-15,-15,-15,-15,-20][t]
-	var x:int=[100,84,85,71,74,75,76,75,82][t]
+	var y:int=int(LAMPS[t].y)
+	var x:int=int(LAMPS[t].x)
 	r(x,y,3,1,_mix(sun,0xffebca,.38))
 	if moving:
 		for axle in _axles(t):

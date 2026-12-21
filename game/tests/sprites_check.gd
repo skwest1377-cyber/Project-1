@@ -100,31 +100,61 @@ func _alpha_pattern(image: Image) -> int:
 		silhouette[i] = pixels[i * 4 + 3]
 	return hash(silhouette)
 
-# Hikari's full cell and Bradley's unmasked body regions must stay true to
-# the supplied character sheet. Gear and both arms are composited separately.
-func _matches_body(hero: int, frame: Image, source: Image, column: int) -> bool:
-	if hero == 1:
-		return _visually_equal(frame,source)
-	var start := Actors.BASE - FOOT
-	var zones := [Vector2i(39,59),Vector2i(39,59),Vector2i(43,63),Vector2i(23,47),Vector2i(55,76)]
-	var safe: Vector2i = zones[column]
-	for band: Rect2i in [Rect2i(start.x,start.y,CELL.x,safe.x),Rect2i(start.x,start.y+safe.y,CELL.x,CELL.y-safe.y)]:
-		if not _visually_equal(frame.get_region(band), source.get_region(band)):
-			return false
-	return not _visually_equal(frame,source)
+# Verify directly against the uploaded field sheet outside the arm/prop region.
+# Joints are excluded only where moving limbs overlap the torso.
+func _matches_body(hero:int,frame:Image,source:Image,column:int)->bool:
+	var keys: Array=[Vector2i(60,17), Vector2i(68,27), Vector2i(56,19),Vector2i(66,44)] if hero==0 else [Vector2i(65,25),Vector2i(75,35),Vector2i(64,28),Vector2i(70,47)]
+	var index:=maxi(0,column-1)
+	var head:=Vector2i(keys[index])
+	var origin:=Actors.BASE-FOOT
+	var bounds:=Rect2i(origin+head-Vector2i(8,6),Vector2i(16,12))
+	var expected:=source.get_region(bounds)
+	var actual:=frame.get_region(bounds)
+	if not _visually_equal(actual,expected): return false
+	var contact:=Rect2i(origin+Vector2i(39,82),Vector2i(52,8))
+	return _visually_equal(frame.get_region(contact),source.get_region(contact))
+
+func _check_angles(hero:int)->void:
+	var key:String=HEROES[hero]
+	for palette in 3:
+		for stance in (3 if hero==0 else 2):
+			var slot:int=stance+(3 if hero else 0)
+			var baseline:=_sample(hero,"idle",0,{"slot":slot},palette)
+			for degree in [-90,-70,-51,-49,-31,-29,-11,-9,0,9,11,29,31,49,51,70,90]:
+				var angle:=deg_to_rad(degree)
+				var config:={"slot":slot,"aim":Vector2.from_angle(angle)}
+				var shot:=_sample(hero,"idle",0,config,palette)
+				var ref:=_source_cell(hero,0)
+				var offset:=Actors.BASE-FOOT
+				# Exposed rear leg and boot never change with aim.
+				var boot:=Rect2i(offset+Vector2i(43,79),Vector2i(7,11))
+				_check(_visually_equal(baseline.get_region(boot),shot.get_region(boot)),"%s anchor %d slot %d" % [key,degree,slot])
+				if palette==0:
+					# Compare a patch on the ankle to the *actual sheet* in each state.
+					var point:=Vector2i(43,82)
+					_check(_visually_equal(shot.get_region(Rect2i(offset+point,Vector2i(6,7))),ref.get_region(Rect2i(point,Vector2i(6,7)))),"%s ankle %d slot %d" % [key,degree,slot])
+				_check(shot.get_used_rect().end.y<=Actors.BASE.y+1,"%s below ground %d slot %d"%[key,degree,slot])
+				config.aim.x=-config.aim.x
+				_check(_visually_equal(shot,_sample(hero,"idle",0,config,palette)),"aim symmetry for %s, %d"%[key,degree])
+				if degree in [-11,-9,9,11] and stance==0:
+					var from_idle:=_sample(hero,"idle",0,{"slot":slot,"aim":Vector2.from_angle(signi(degree)*deg_to_rad(10.0))},palette)
+					_check(_visually_equal(shot,from_idle),"%s ±10° discontinuity"%key)
+	for state in ["idle","crouch","jump","run"]:
+		var cfg:=_motion_input(hero,state,4)
+		cfg.visual_aim=-0.46
+		var smooth:=_sample(hero,state,4,cfg)
+		cfg.erase("visual_aim")
+		cfg.aim=Vector2.from_angle(-0.46)
+		_check(_visually_equal(smooth,_sample(hero,state,4,cfg)),"%s %s visual pose"%[key,state])
 
 func _check_supplied(hero: int) -> void:
 	var key: String = HEROES[hero]
-	var stock_slot := 0 if hero == 0 else 3
-	var alt_slot := stock_slot + 1
-	var stock := Actors._pose(key, "idle", 0.0, _base_input(hero))
-	_check(HeroArt.mode(key, "idle", stock) == "idle", key + " stock atlas route")
-	var overrides := [{"aim": -2}, {"precision": true}, {"peek": true}]
-	if hero == 1: overrides.append({"slot": alt_slot})
-	for override in overrides:
-		var changed := stock.duplicate()
-		changed.merge(override, true)
-		_check(HeroArt.mode(key, "idle", changed).is_empty(), key + " cover baked sprite " + str(override))
+	var parts:=preload("res://scripts/hero_parts.gd")
+	for state in 4:
+		var layers:=parts.parts(hero,state,0)
+		for label in ["head","sleeve","body","legs","prop"]+(["hair","cape","bib"] if hero else []):
+			_check(layers.has(label) and layers[label].get_used_rect().has_area(),"%s pose %d missing new %s"%[key,state,label])
+	_check_angles(hero)
 	var source_idle := _align_source(_source_cell(hero, 0))
 	var source_blink := _align_source(_source_cell(hero, 1))
 	var idle := Actors._pose(key, "idle", 0.0, _base_input(hero))
@@ -148,7 +178,7 @@ func _check_supplied(hero: int) -> void:
 		source_seen = source_seen or _matches_body(hero,shot,source_run,2)
 		_check(absi(edge) < 6, "%s run ground frame %d, distance=%d" % [key, frame, edge])
 	_check(source_seen, key + " preserves run key pose")
-	_check(seen.size() >= 4, key + " run has forward, passing, opposite and return poses")
+	_check(seen.size() == 12, key + " run has forward, passing, opposite and return poses")
 	for sample in [["jump", 3], ["crouch", 4]]:
 		var state: String = sample[0]
 		var pose := _motion_input(hero, state, 4)
@@ -170,7 +200,7 @@ func _check_frames(hero: int) -> void:
 		var count := 16 if action == "vault" else 12
 		for frame in range(count):
 			for palette in range(3):
-				var input := _motion_input(hero, action, frame, (frame % 3 - 1) * 3)
+				var input := _motion_input(hero, action, frame, (frame % 3 - 1) * 16)
 				var image := _sample(hero, action, frame, input, palette)
 				var bounds := image.get_used_rect()
 				var safe := bounds.has_area() and bounds.position.x >= 1 and bounds.position.y >= 1 \
@@ -254,7 +284,7 @@ func _check_stances() -> void:
 		for stance in (3 if hero==0 else 2):
 			var slot := (3 if hero==1 else 0)+stance
 			for action in ["idle","run","crouch","jump","dodge","land","hurt","down"]:
-				for angle in [-3,0,3]:
+				for angle in [-16,0,16]:
 					var cfg := _motion_input(hero,action,4,angle)
 					cfg.merge({"slot":slot,"stance":stance,"switch_time":0.0,"reload_time":0.0,"ammo":[8,4]},true)
 					var p := Actors._pose(HEROES[hero],action,0.19,cfg)
@@ -364,8 +394,8 @@ func _card(hero: int, column: int, y: int, spec: Array) -> void:
 	var p := _motion_input(hero, action, frame)
 	p.merge(custom, true)
 	var ground := y + BODY_Y + 18
-	_rect(x, y, CARD_W, CARD_H, 0x101f33)
-	_rect(x, y, CARD_W, 2, 0x2d4c63)
+	_rect(x, y, CARD_W, CARD_H, 0x201617)
+	_rect(x, y, CARD_W, 2, 0x643636)
 	_rect(x + 15, ground, CARD_W - 30, 1, 0x344b61)
 	_rect(x + CARD_W / 2 - 1, ground - 3, 3, 7, 0x52687a)
 	if action == "vault":
@@ -381,10 +411,10 @@ func _card(hero: int, column: int, y: int, spec: Array) -> void:
 
 func _contacts(hero: int) -> Array:
 	var base: Array = [
-		["대기", "idle", 0], ["달리기 정면", "run", 1], ["달리기 교차", "run", 5],
-		["달리기 반대발", "run", 8], ["왼쪽 방향", "run", 1, {}, 0, true], ["공중", "jump", 5],
+		["대기", "idle", 0], ["달리기 정면", "run", 0], ["달리기 교차", "run", 3],
+		["달리기 반대발", "run", 6], ["왼쪽 방향", "run", 1, {}, 0, true], ["공중", "jump", 5],
 		["웅크리기", "crouch", 0], ["엄폐에서 내다보기", "peek", 2, {"aim": Vector2(1, -0.65)}],
-		["엄폐물 넘기", "vault", 6], ["착지", "land", 5], ["피격", "hurt", 4], ["동료 소생", "revive", 8]
+		["엄폐물 넘기", "vault", 6], ["착지", "land", 5, {"landing":0.06}], ["피격", "hurt", 4], ["동료 소생", "revive", 8]
 	]
 	if hero == 0:
 		base.append_array([
@@ -412,10 +442,10 @@ func _contacts(hero: int) -> Array:
 
 func _motion_sheet(path: String) -> void:
 	_sheet = Image.create_empty(WIDTH, HEIGHT, false, Image.FORMAT_RGBA8)
-	_sheet.fill(Color.hex(0x081424ff))
-	_rect(54, 45, 10, 94, 0x7ddcce)
-	_text("PACIFIC RIFT   /   ALPHA 0.4.0", 88, 71, 22, 0x7ddcce)
-	_text("무장과 동작", 86, 130, 55, 0xf2eee5, true)
+	_sheet.fill(Color.hex(0x100b0cff))
+	_rect(54, 45, 10, 94, 0xed4749)
+	_text("PACIFIC RIFT   /   ALPHA 0.9.0", 88, 71, 22, 0xed4749)
+	_text("두 대원의 전신 동작", 86, 130, 55, 0xf2eee5, true)
 	_text("게임 렌더러에서 캡처한 동작과 외형", 1293, 126, 24, 0xb2c6d8)
 	for hero in range(2):
 		var top := 183 + hero * 1010

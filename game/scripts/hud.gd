@@ -25,7 +25,7 @@ func _plate_position(b,h:Dictionary)->Vector2:
 	elif h.vault>0: height-=4
 	elif h.crouch or h.rescue: height-=7 if h.peek else 18
 	elif h.dash>0: height-=9
-	var point:Vector2=b.world_to_screen(Vector2(h.x,h.y-height))
+	var point:Vector2=b.world_to_screen(Vector2(h.x,h.y+h.get("depth",0.0)-height))
 	return Vector2(clampf(roundf(point.x),36,604),clampf(roundf(point.y)-19.0,78,295))
 
 func overhead(b,_view:Vector2)->void:
@@ -93,8 +93,10 @@ func _rounds(b,h:Dictionary)->void:
 		Icons.draw(b,"ammo",x+78,y-5,CYAN)
 		b._caption(x+85,y,"×%d"%total,WHITE,11,29)
 		b._bar(x+3,y+5,109,3,float(count)/capacity,tint)
-		if h.inspect>0:
-			b._caption(x-6,y-20,["MK18","P226"][slot]+"    "+("연속" if h.mode==0 else "단발"),WHITE,11,122)
+		if slot==1:
+			b._caption(x-21,y-20,"P226    좌클릭 단발",WHITE,11,140)
+		elif h.inspect>0:
+			b._caption(x-6,y-20,"MK18    "+("연속" if h.mode==0 else "단발"),WHITE,11,122)
 
 func _hint(b,key:int,icon:String,label:String,time:float=1.85)->void:
 	hint_key=key
@@ -109,7 +111,7 @@ func _context(b,h:Dictionary,ally:Dictionary)->void:
 		key="reload"
 	if h.id==1 and h.riposte>0: key="riposte"
 	if b.at_extraction() and not b.requested: key="extract"
-	if ally.hp<=0 and b.revives>0 and absf(ally.x-h.x)<=51: key="revive"
+	if ally.hp<=0 and b.revives>0 and absf(ally.x-h.x)<=51 and absf(h.depth-ally.depth)<=27: key="revive"
 	if last_active>=0 and last_active!=b.active:
 		_hint(b,KEY_TAB,"swap",NAMES[b.active]+" 교대",1.15)
 	elif last_order>=0 and last_order!=order and ally.hp>0:
@@ -117,8 +119,8 @@ func _context(b,h:Dictionary,ally:Dictionary)->void:
 	if key!="" and float(seen.get(key,-100.0))+4.0<b.seconds:
 		seen[key]=b.seconds
 		match key:
-			"revive": _hint(b,KEY_W,"heal","소생 2초")
-			"extract": _hint(b,KEY_W,"extract","철수 요청")
+			"revive": _hint(b,KEY_X,"heal","소생 2초")
+			"extract": _hint(b,KEY_X,"extract","철수 요청")
 			"reload":
 				if not h.mags[h.stance].is_empty(): _hint(b,KEY_R,"reload","장전")
 				else: _hint(b,KEY_1+(1-h.stance),"swap","장비 교체")

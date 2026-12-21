@@ -80,7 +80,7 @@ func draw(g)->void:
 	if who<0 or not glyphs: return
 	var at:Vector2
 	if g.screen=="lobby":
-		at=Vector2((g.location if g.lead==who else g.ally_x)*2,371)
+		at=(g.hub._at(g.hub.actors[who])-g.hub.view-Vector2(0,94))*2.
 	elif is_instance_valid(g.fight):
 		at=g.fight.hud.anchors[who]*2
 		if at.is_zero_approx(): return
@@ -98,7 +98,7 @@ func draw(g)->void:
 	var x=clampf(at.x-w/2.0,10,750-w if g.screen=="bag" else 1270-w)
 	var y=clampf(at.y-(64 if split<line.length() else 41),76,517)
 	if g.screen=="cards" and y<244: return
-	if g.screen=="lobby": y=351 if split>=line.length() else 209
+	if g.screen=="lobby" and y<245: y=245
 	var c=Color("fff4ce") if who else Color("dcffff")
 	_outline(g,x,y,a.left(split),c,w)
 	if glyphs>split: _outline(g,x,y+23,a.substr(split).strip_edges(),c,w)

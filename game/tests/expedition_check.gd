@@ -147,7 +147,7 @@ func storage_and_outcomes()->void:
 		var p:=Save.new().initial()
 		p.run=Run.create(1,0,21+mode)
 		p.run.safe=[1,1]
-		p.run.bag=[12,19]
+		p.run.bag=[12,20]
 		p.run.pending=[1,7]
 		p.run.cash=103
 		p.run.perks=[22,23] if mode==1 else []
@@ -155,7 +155,7 @@ func storage_and_outcomes()->void:
 		expect(p.run.is_empty() and p.cleared==0 and p.best[0]==0 and p.mark==1,"loss or extraction advanced campaign")
 		expect(result.cash==[30,72,103][mode] and result.duplicate==[20,40,20][mode],"cash and duplicate payout")
 		expect(result.lost==[4,4,2][mode] and result.lost_cash==[73,31,0][mode],"lost bag and pending")
-		expect(p.owned==Gear.STARTER+([1,12,19] if mode==2 else [1]),"secured inventory ownership")
+		expect(p.owned==Gear.STARTER+([1,12,20] if mode==2 else [1]),"secured inventory ownership")
 		expect(p.extracts==(1 if mode==2 else 0) and result.bonus==0,"extraction accounting")
 	var p=Save.new().initial()
 	p.run=Run.create(2,0,8)
@@ -259,7 +259,7 @@ func run()->void:
 	var all:={}
 	for v in range(1,101): cards_and_loot(v,all)
 	expect(all.size()==24,"coverage of all 24 cards")
-	expect(parts.size()==17,"coverage of every non-default part")
+	expect(parts.size()==16 and 19 not in parts,"coverage of every non-default part")
 	queued_cards()
 	storage_and_outcomes()
 	field_changes()

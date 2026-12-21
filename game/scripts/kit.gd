@@ -7,6 +7,7 @@ const COLORS := {
 	"l":0xffebb2ff, "p":0x134877ff, "u":0x2086bcff, "t":0x56e1faff,
 	"i":0xb4fdffff, "f":0xf2ffffff
 }
+const Mods=preload("res://scripts/attachments.gd")
 const CARDS := preload("res://art/gear/Bradley_Inventory_120x60.png")
 const DETAILS := preload("res://art/gear/Bradley_Inventory_320x160.png")
 const ICONS := [
@@ -70,8 +71,10 @@ static func _atlas(canvas: CanvasItem, slot: int, center: Vector2, texture: Text
 		Rect2(Vector2(size.x * slot, 0), size))
 
 ## Inventory row 0 is right-facing. Cards/detail views use the native cell dimensions.
-static func panel(canvas: CanvasItem, slot: int, center: Vector2, detail := false) -> void:
-	if slot in [0, 1, 2]:
+static func panel(canvas: CanvasItem, slot: int, center: Vector2, detail := false, ids:Array=[]) -> void:
+	if slot in [0,1]:
+		Mods.weapon(canvas,slot,center,ids,detail)
+	elif slot==2:
 		var texture := DETAILS if detail else CARDS
 		_atlas(canvas, slot, center, texture, texture.get_size() / Vector2(3, 2))
 	else:

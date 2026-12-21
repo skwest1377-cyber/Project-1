@@ -8,7 +8,9 @@ const V3_PATH := "user://campaign_v3.json"
 const PREVIOUS_PATH := "user://campaign_v2.json"
 const LEGACY_PATH := "user://campaign.json"
 const ICE_ID := 22
-const SETTINGS := ["music","sounds","voices","text_speed","shake_power","tips","fullscreen","shake","flash","impact","toggle_crouch","binds","control_mode"]
+const SETTINGS := ["music","sounds","voices","text_speed","shake_power","scope_zoom","tips","fullscreen","shake","flash","blood","impact","toggle_crouch","binds","resolution","vsync","fps"]
+const WINDOWS := [Vector2i(800,450),Vector2i(960,540),Vector2i(1280,720),Vector2i(1600,900),Vector2i(1920,1080),Vector2i(2560,1440),Vector2i(3840,2160)]
+const LIMITS := [30,60,90,120,144,165,240,0]
 var path := DEFAULT_PATH
 var valid := false
 var data := {}
@@ -23,8 +25,8 @@ func initial() -> Dictionary:
 		"best":[0,0,0,0,0,0,0,0,0,0,0,0,0,0],"old_best":[0,0,0], "kills":0, "seen":[false,false,false,false,false,false,false,false,false,false,false,false,false,false,false],
 		"colors":[0,0], "support":0, "ice":false, "owned":Equipment.STARTER.duplicate(),
 		"sockets":Equipment.defaults(), "presets":[[[],[],[]],[[],[],[]]],
-		"voices":6,"tips":true,"text_speed":20,"shake_power":100,"music":6, "sounds":7, "fullscreen":false, "shake":true, "flash":true,
-		"impact":true, "toggle_crouch":false, "binds":{}, "control_mode":0,
+		"voices":6,"tips":true,"text_speed":20,"shake_power":100,"scope_zoom":135,"music":6, "sounds":7, "fullscreen":false, "shake":true, "flash":true,"blood":true,"control_revision":6,
+		"impact":true, "toggle_crouch":false, "binds":{}, "resolution":2, "vsync":true, "fps":60,
 		"run":{}, "last_id":"", "extracts":0
 	}
 
@@ -61,15 +63,16 @@ func _sockets(slot:int,values:Variant) -> Array:
 			result[i]=item
 	return result
 
-# Preserve old bindings before allocating G (v3) and 3 (v4).
+# Resolve collisions in release order. A player may already have assigned J
+# to an action in an older version. Keep that key and move only the radio.
 func _ensure_card_key() -> void:
 	var used:={}
+	var reserved:={}
+	for action in Keys.CODES: reserved[Keys.code(data,action)]=true
 	for action in Keys.CODES:
-		if action not in [KEY_G,KEY_3]: used[Keys.code(data,action)]=true
-	for action in [KEY_G,KEY_3]:
 		if used.has(Keys.code(data,action)):
-			for key in [KEY_P,KEY_K,KEY_J]+range(KEY_A,KEY_Z+1)+range(KEY_0,KEY_9+1):
-				if not used.has(key) and key not in Keys.RESERVED:
+			for key in [KEY_P,KEY_K,KEY_L]+range(KEY_A,KEY_Z+1)+range(KEY_0,KEY_9+1):
+				if not used.has(key) and not reserved.has(key) and key not in Keys.RESERVED:
 					data.binds[str(action)]=key
 					break
 		used[Keys.code(data,action)]=true
@@ -90,14 +93,22 @@ func _restore(source:Dictionary,legacy:bool) -> void:
 						data[key][i]=clampi(v,0,2 if key=="colors" else 9999999)
 			_:
 				data[key]=source[key]
-	if data.control_mode>2: data.control_mode=0
 	data.cleared=mini(data.cleared,14)
 	data.mark=clampi(data.mark,1,mini(14,data.cleared+1))
 	data.music=mini(10,data.music)
 	data.voices=mini(10,data.voices)
 	data.text_speed=clampi(data.text_speed,10,40)
 	data.shake_power=mini(150,data.shake_power)
+	data.scope_zoom=clampi(data.scope_zoom,100,135)
 	data.sounds=mini(10,data.sounds)
+	data.resolution=mini(WINDOWS.size()-1,data.resolution)
+	if data.fps not in LIMITS: data.fps=60
+	# Before 0.6 W meant interaction. Keep a custom use key if it was changed.
+	if int(source.get("control_revision",0))<6:
+		var prior:=int(data.binds.get(str(KEY_W),KEY_W))
+		data.binds.erase(str(KEY_W))
+		if prior!=KEY_W: data.binds[str(KEY_X)]=prior
+		data.control_revision=6
 	_ensure_card_key()
 	if not support_open(data.support):
 		data.support=0
@@ -109,8 +120,11 @@ func _restore(source:Dictionary,legacy:bool) -> void:
 					refund+=[0,100,300][clampi(levels[i],0,2)]
 	elif source.get("version")==4:
 		if source.get("owned") is Array:
+			if Equipment.RETIRED in source.owned:
+				refund+=Equipment.PRICE
+				data.money+=Equipment.PRICE
 			for id in source.owned:
-				if id is int and id>=0 and id<Equipment.NAMES.size() and not data.owned.has(id):
+				if id is int and id in Equipment.CATALOG and not data.owned.has(id):
 					data.owned.append(id)
 		if source.get("sockets") is Array:
 			for slot in mini(source.sockets.size(),5):
@@ -124,6 +138,16 @@ func _restore(source:Dictionary,legacy:bool) -> void:
 					if not rows[n] is Array or rows[n].size()!=items.size(): continue
 					for i in items.size():
 						data.presets[hero][n].append(_sockets(items[i],rows[n][i]))
+		# Only equipment arrays contain part IDs. Do not touch perks or enemies.
+		if not data.run.is_empty():
+			var r:Dictionary=data.run
+			for key in ["bag","safe","pending"]:
+				var pile:Array=r.get(key,[])
+				while Equipment.RETIRED in pile:
+					pile.erase(Equipment.RETIRED)
+					r.cash=r.get("cash",0)+(40 if 23 in r.get("perks",[]) else 20)
+			if r.get("field",[]).size()==2 and r.field[1].size()>=3 and r.field[1][2]==Equipment.RETIRED:
+				r.field[1][2]=-2
 	valid=data.started
 
 func read() -> void:
@@ -254,7 +278,7 @@ func purchase(id:int) -> bool:
 		if data.ice: return false
 		changes.ice=true
 	else:
-		if id<0 or id>=Equipment.NAMES.size() or Equipment.rare(id) or data.owned.has(id):
+		if id not in Equipment.CATALOG or Equipment.rare(id) or data.owned.has(id):
 			return false
 		changes.owned=data.owned.duplicate()
 		changes.owned.append(id)

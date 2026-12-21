@@ -8,7 +8,7 @@ const Sound=preload("res://scripts/music.gd")
 const FACE=preload("res://fonts/GothicA1-SemiBold.ttf")
 const HEAD=preload("res://fonts/BlackHanSans-Regular.ttf")
 const COVER=preload("res://art/cover.png")
-const VERSION="0.4.0"
+const VERSION="0.9.0"
 const PORTRAITS=[
 	[preload("res://art/heroes/Bradley_idle_96.png"),preload("res://art/heroes/Bradley_blink_96.png")],
 	[preload("res://art/heroes/Hikari_idle_96.png"),preload("res://art/heroes/Hikari_blink_96.png")]]
@@ -34,9 +34,12 @@ var operations=preload("res://scripts/operations.gd").new()
 var comm=preload("res://scripts/dialogue.gd").new()
 const LIVE=["play","bag","cards"]
 var checkpoint_pending:=false
-const SPOTS=[55,160,265,375,480,585]
-const FACILITIES=["장비대","보급관","게임 시작","작전 지도","개인 숙소","기록실"]
-const FAC_KEYS=["loadout","shop","launch","map","style","info"]
+const Hub=preload("res://scripts/base_field.gd")
+const SPOTS=Hub.SPOTS
+var hub=Hub.new()
+var drill=preload("res://scripts/training_ui.gd").new()
+const FACILITIES=["장비대","보급관","게임 시작","작전 지도","개인 숙소","기록실","훈련실"]
+const FAC_KEYS=["loadout","shop","launch","map","style","info","drill"]
 const GEAR=["MK18","SIG SAUER P226","Ontario MK3 나이프","롱소드","브로드 단검","빙결석"]
 const SLOT=["주무장","보조무장","근접무장","주무장","보조무장","지원 도구"]
 const NAMES=["브래들리 메이슨","히카리"]
@@ -49,6 +52,11 @@ const Run=preload("res://scripts/expedition.gd")
 const Gear=preload("res://scripts/equipment.gd")
 var arm=preload("res://scripts/armory.gd").new()
 var expedition=preload("res://scripts/expedition_ui.gd").new()
+var menu=preload("res://scripts/menu_ui.gd").new()
+var booth=preload("res://scripts/soundtrack_ui.gd").new()
+var radio=preload("res://scripts/radio.gd").new()
+var model=preload("res://scripts/actor_preview.gd").new()
+var quit_from:="title"
 var listening:=-1
 var save=Save.new()
 var p:Dictionary
@@ -70,12 +78,7 @@ var hover:=""
 var note:=""
 var note_clock:=0.0
 var station:=2
-var location:=265.0
-var ally_x:=213.0
 var lead:=0
-var direction:=1
-var walking:=false
-var target:=-1
 var pick:=0
 var sector:=1
 var map_mode:=false
@@ -87,27 +90,13 @@ var info_tab:=0
 var codex_page:=0
 var hover_mouse:=-1
 
-var pad=preload("res://scripts/touch_pad.gd").new()
-var auto_touch:=false
-
-func _detect_touch() -> bool:
-	if OS.has_feature("web"):
-		# A touch-capable laptop with a primary mouse should keep desktop controls.
-		return OS.has_feature("web_android") or OS.has_feature("web_ios") or JavaScriptBridge.eval("navigator.maxTouchPoints > 0 && window.matchMedia('(pointer: coarse)').matches")==true
-	return OS.has_feature("mobile")
-
-func touch_enabled() -> bool:
-	return auto_touch if p.get("control_mode",0)==0 else p.control_mode==2
-
 func _ready() -> void:
-	pad.pressed.connect(_pad_pressed)
-	auto_touch=_detect_touch()
 	testing=OS.get_cmdline_user_args().has("--verify")
 	Engine.max_fps=60
-	if not OS.has_feature("web"): get_window().min_size=Vector2i(800,450)
-	get_window().title="태평양의 균열   |   PACIFIC RIFT    •    ALPHA "+VERSION+"    •    전선 보급"
+	get_window().min_size=Vector2i(800,450)
+	get_window().title="태평양의 균열   |   PACIFIC RIFT    •    ALPHA "+VERSION+"    •    전방 거점"
 	texture_filter=CanvasItem.TEXTURE_FILTER_NEAREST
-	if testing: save.path="user://verification_04.json"
+	if testing: save.path="user://verification_090.json"
 	save.read()
 	p=save.data
 	if testing:
@@ -118,10 +107,15 @@ func _ready() -> void:
 	if save.migrated:
 		_message("0.%d 기록 이전 완료   /   회수 자금 %d C"%[save.from_version,save.refund])
 		note_clock=6
+	if not testing and not save.migrated and save.refund>0:
+		_message("P226 소염기 판매 종료   ·   %d C 환급"%save.refund)
+		note_clock=5.
+	snd.notice.connect(_message)
 	add_child(snd)
 	snd.level(p)
-	snd.track("haven")
-	if p.fullscreen: DisplayServer.window_set_mode(DisplayServer.WINDOW_MODE_FULLSCREEN)
+	snd.set_scene()
+	menu.apply(self)
+	menu.open(self,screen)
 	view.size=Vector2i(640,360)
 	view.own_world_3d=true
 	view.render_target_update_mode=SubViewport.UPDATE_DISABLED
@@ -134,13 +128,19 @@ func _ready() -> void:
 	bg.mouse_filter=Control.MOUSE_FILTER_IGNORE
 	bg.visible=false
 	add_child(bg)
+	hub.scale=Vector2(2,2)
+	hub.z_index=-2
+	hub.visible=false
+	add_child(hub)
+	hub.set_process(false)
+	hub.set_process_input(false)
+	hub.sound.connect(snd.cue)
 	if testing:
 		qa_script=load("res://scripts/verify.gd").new()
 		add_child(qa_script)
 		qa_script.call_deferred("run",self)
 
 func _notification(what:int) -> void:
-	if what==NOTIFICATION_APPLICATION_FOCUS_OUT: pad.clear()
 	if what==NOTIFICATION_APPLICATION_FOCUS_OUT and screen in LIVE and not testing:
 		_pause()
 	if what==NOTIFICATION_WM_CLOSE_REQUEST and screen in LIVE: _checkpoint()
@@ -156,9 +156,16 @@ func _env(zone:int) -> void:
 	if zone>=0: scenery.camera_view(0,0,640)
 
 func _show(next:String) -> void:
-	pad.clear()
+	if next=="quit": quit_from=screen
+	if screen in ["play","lobby"] and next!=screen: radio.close(self)
+	if screen in ["library","assign"] and next not in ["library","assign"]: booth.leave(self)
 	screen=next
-	if next=="play": fight.pad=pad if touch_enabled() else null
+	hub.visible=next=="lobby"
+	hub.input_edges.clear()
+	if not hub.visible: hub.cancel_walk()
+	elif hub.started:
+		hub.profile.binds=p.binds
+		hub.profile.toggle_crouch=p.get("toggle_crouch",false)
 	age=0
 	focus=0
 	keyboard=true
@@ -166,6 +173,8 @@ func _show(next:String) -> void:
 	hover_mouse=-1
 	note_clock=0
 	buttons.clear()
+	menu.open(self,screen)
+	if screen=="style": model.reset()
 	Input.mouse_mode=Input.MOUSE_MODE_HIDDEN if screen=="play" else Input.MOUSE_MODE_VISIBLE
 	queue_redraw()
 
@@ -177,7 +186,7 @@ func _title() -> void:
 	_end_combat()
 	_env(-1)
 	at_base=false
-	snd.track("haven")
+	snd.set_scene()
 	_show("title")
 
 func _new() -> void:
@@ -193,15 +202,11 @@ func _new() -> void:
 func _lobby(index:int=-1) -> void:
 	_end_combat()
 	_env(0)
-	snd.track("haven")
+	snd.set_scene()
 	at_base=true
-	if index>=0:
-		location=SPOTS[index]
-		station=index
-		ally_x=location+(-54 if location>=105 else 54)
-		direction=1
-	target=-1
-	walking=false
+	hub.deploy(p,lead,index,FACE)
+	station=hub.near_station()
+	scenery.move_to(hub.left)
 	sector=p.mark
 	_show("lobby")
 
@@ -226,7 +231,6 @@ func _begin(seed_value:int=0) -> void:
 	_env(sector)
 	settled=false
 	at_base=false
-	snd.track("frontier" if sector>=4 else "march")
 	fight=Battle.new()
 	fight.scale=Vector2(2,2)
 	fight.z_index=-2
@@ -241,6 +245,7 @@ func _begin(seed_value:int=0) -> void:
 	if fresh or comm.log_lines.is_empty(): comm.script(Atlas.INTRO[sector])
 	else: comm.enqueue(lead,"복귀 완료. 작전을 재개한다." if not lead else "다시 시작해요, 상사님.")
 	fight.start(sector,Run.config(p),FACE)
+	snd.set_scene(sector,fight.boss_started and not fight.boss_down)
 	fight.consume_ui_click()
 	_show("play")
 
@@ -257,15 +262,17 @@ func _loot(id:String,kind:String)->void:
 
 func _checkpoint() -> void:
 	checkpoint_pending=false
+	if drill.training: return
 	if settled or p.run.is_empty() or not is_instance_valid(fight) or fight.delay>0: return
 	p.run.snapshot=fight.snapshot()
 	save.store()
 
 func _sound(what:String) -> void:
-	if what=="boss": snd.track("crown" if sector>=4 else "abyss")
+	if what=="boss": snd.set_scene(sector,true)
 	snd.cue(what)
 
 func _end_combat() -> void:
+	radio.close(self)
 	comm.reset()
 	snd.cue("reload_cancel")
 	if is_instance_valid(fight):
@@ -285,7 +292,7 @@ func _settle(won:bool,kills:int,elapsed:float) -> void:
 	result.stats=fight.stats.duplicate()
 	save.store()
 	snd.cue("win" if won else "down")
-	snd.track("haven")
+	snd.set_scene()
 	comm.reset()
 	snd.cue("reload_cancel")
 	if won and result.first and sector in [3,14]:
@@ -297,18 +304,21 @@ func _pause() -> void:
 	if not is_instance_valid(fight) or settled or fight.delay>0: return
 	_checkpoint()
 	fight.process_mode=Node.PROCESS_MODE_DISABLED
-	_show("pause")
+	_show("drill_pause" if drill.training else "pause")
 
 func _resume() -> void:
 	fight.ui_open=false
 	fight.consume_ui_click()
-	fight.update_config(Run.config(p))
+	if not drill.training: fight.update_config(Run.config(p))
 	fight.process_mode=Node.PROCESS_MODE_INHERIT
 	_show("play")
 
 func _facility(i:int) -> void:
+	if i<0 or i>=SPOTS.size(): return
 	station=i
-	if i in [2,3]:
+	if i==6:
+		drill.enter(self)
+	elif i in [2,3]:
 		sector=p.mark
 		map_mode=i==3
 		operations.op=1 if sector>3 else 0
@@ -324,26 +334,26 @@ func _facility(i:int) -> void:
 
 func _back() -> void:
 	match screen:
+		"drill": drill.exit_range(self)
+		"drill_pause": _resume()
+		"drill_result": drill.setup(self)
 		"bag","cards": _resume()
 		"abort","history": _show("pause")
 		"world": _lobby()
 		"map": _show("world")
-		"extra": _show("settings")
+		"library","assign": booth.back(self)
+		"base_menu": _show("lobby")
 		"loadout","shop":
 			if not arm.back(self): _lobby()
-		"bindings":
-			listening=-1
-			_show("settings")
 		"title": _show("quit")
-		"reset","quit": _show("title")
+		"reset": _show("title")
+		"quit": _show(quit_from)
 		"settings","info": _show(previous)
 		"play": _pause()
 		"pause": _resume()
 		"ending": _show("result")
 		"result": _lobby(2 if result.won else 0)
-		"lobby":
-			previous="lobby"
-			_show("settings")
+		"lobby": _show("base_menu")
 		"brief":
 			_env(0)
 			at_base=true
@@ -354,6 +364,15 @@ func _back() -> void:
 func _act(id:String) -> void:
 	if id.is_empty(): return
 	snd.cue("click")
+	if id.begins_with("sim/"):
+		drill.act(self,id.trim_prefix("sim/"))
+		return
+	if id.begins_with("musicui/"):
+		booth.act(self,id.trim_prefix("musicui/"))
+		return
+	if id.begins_with("model/"):
+		model.act(self,id)
+		return
 	if id.begins_with("arm/"):
 		arm.action(self,id)
 		return
@@ -379,21 +398,19 @@ func _act(id:String) -> void:
 			comm.page=0
 			_show("history")
 		"log": comm.page+=arg
-		"extra": _show("extra")
+		"library","assign": booth.open(self,id)
+		"base_menu": _show("base_menu")
+		"records":
+			previous=screen
+			info_tab=0
+			codex_page=0
+			_show("info")
 		"voices","text_speed","shake_power":
 			var k=id.get_slice("/",0)
 			p[k]=clampi(p[k]+arg,10 if k=="text_speed" else 0,{"voices":10,"text_speed":40,"shake_power":150}[k])
 			snd.level(p)
 			save.store()
 			if k=="voices": snd.say(p.voices%2,p.voices)
-		"bindings":
-			listening=-1
-			_show("bindings")
-		"listen": listening=arg
-		"restore":
-			p.binds={}
-			listening=-1
-			save.store()
 		"title": _title()
 		"settings":
 			previous=screen
@@ -406,7 +423,7 @@ func _act(id:String) -> void:
 		"quit": get_tree().quit()
 		"next": comm.next()
 		"skip": _show("result")
-		"walk": target=arg
+		"walk": hub.go_to_station(arg)
 		"station": _facility(station)
 		"hero": pick=arg
 		"info":
@@ -435,43 +452,26 @@ func _act(id:String) -> void:
 			p[key]=clampi(p[key]+arg,0,10)
 			snd.level(p)
 			save.store()
-		"controls":
-			if arg==0: auto_touch=auto_touch or _detect_touch()
-			p.control_mode=arg
-			save.store()
 		"shake","toggle_crouch","flash","impact","tips":
 			p[id]=not p[id]
 			save.store()
 		"fullscreen":
 			p.fullscreen=not p.fullscreen
-			DisplayServer.window_set_mode(DisplayServer.WINDOW_MODE_FULLSCREEN if p.fullscreen else DisplayServer.WINDOW_MODE_WINDOWED)
+			menu.apply(self)
 			save.store()
 
-func _pad_pressed(key:int) -> void:
-	if screen=="play" and key not in [KEY_I,KEY_G,KEY_ESCAPE]:
-		fight.pad_press(key)
-		return
-	var event:=InputEventKey.new()
-	event.physical_keycode=Keys.code(p,key)
-	event.pressed=true
-	_input(event)
-
 func _input(e:InputEvent) -> void:
-	if e is InputEventScreenTouch or e is InputEventScreenDrag:
+	if screen in ["play","lobby"] and radio.event(self,e):
 		get_viewport().set_input_as_handled()
-		# Some browsers report a fine pointer even on touch screens.
-		if e is InputEventScreenTouch and e.pressed and not e.canceled:
-			auto_touch=true
-			if screen=="play" and touch_enabled(): fight.pad=pad
-		if touch_enabled() and screen in ["play","lobby"] and pad.handle(e,screen=="play"):
-			return
-		# Route menu taps once, without creating a global held mouse button.
-		if e is InputEventScreenTouch and e.pressed and not e.canceled and screen!="play":
-			var click:=InputEventMouseButton.new()
-			click.position=e.position
-			click.button_index=MOUSE_BUTTON_LEFT
-			click.pressed=true
-			_input(click)
+		return
+	if screen in ["library","assign"] and booth.event(self,e):
+		get_viewport().set_input_as_handled()
+		return
+	# Let the LineEdit receive IME and mouse input before global menu shortcuts.
+	if screen=="library" and is_instance_valid(booth.search):
+		if (e is InputEventKey and booth.search.has_focus()) or (e is InputEventMouse and booth.search.get_rect().has_point(make_input_local(e).position)): return
+	if menu.event(self,e):
+		get_viewport().set_input_as_handled()
 		return
 	if e is InputEventMouseMotion:
 		keyboard=false
@@ -488,34 +488,38 @@ func _input(e:InputEvent) -> void:
 					if screen=="play" and is_instance_valid(fight): fight.mouse_blocked=true
 					return
 			if screen=="ending": _act("next")
-			elif screen=="lobby" and mouse.y>=246 and mouse.y<611:
-				target=_nearest(mouse.x/2.0)
+			elif screen=="lobby":
+				var world:Vector2=mouse*.5+hub.view
+				if world.x>=765 and world.y>=94 and world.y<=290 and world.x>=minf(780,hub.Gate.edge(world.y)-18):
+					hub.go_to_station(6)
+				elif world.y>=207 and world.y<335: hub.go_to_point(mouse*.5)
+				elif world.y>122:
+					for i in 6:
+						if absf(world.x-SPOTS[i])<33:
+							hub.go_to_station(i)
+							break
 		return
 	if not (e is InputEventKey and e.pressed and not e.echo): return
 	var k=e.physical_keycode if e.physical_keycode else e.keycode
-	if screen=="bindings" and listening>=0:
-		if k==KEY_ESCAPE: listening=-1
-		elif Keys.bind_key(p,Keys.CODES[listening],k):
-			listening=-1
-			save.store()
-			_message("조작키를 변경했습니다.")
-		else: _message("사용할 수 없는 키입니다. 다른 키를 눌러 주세요.")
-		return
 	if k==KEY_ESCAPE:
 		if screen!="play" or fight.delay<=0: _back()
 		return
 	if k==KEY_F11:
 		_act("fullscreen")
 		return
+	if screen=="drill_pause" and Keys.logical(p,k)==KEY_I:
+		expedition.open(self,"bag")
+		return
 	if screen in LIVE:
 		var key=Keys.logical(p,k)
 		if key in [KEY_I,KEY_G]:
+			if drill.training and key==KEY_G: return
 			var page="bag" if key==KEY_I else "cards"
 			if screen==page: _resume()
 			else: expedition.open(self,page)
 			return
 		if screen=="play": return
-		if key in [KEY_A,KEY_D]: return
+		if key in [KEY_A,KEY_D,KEY_W,KEY_S,KEY_UP,KEY_DOWN,KEY_LEFT,KEY_RIGHT]: return
 	if screen=="info" and info_tab==2 and k in [KEY_LEFT,KEY_RIGHT]:
 		_act("codex/1" if k==KEY_RIGHT else "codex/-1")
 		return
@@ -526,10 +530,11 @@ func _input(e:InputEvent) -> void:
 	if screen=="lobby":
 		k=Keys.logical(p,k)
 		match k:
-			KEY_TAB:
-				lead=1-lead
-				snd.cue("swap")
-			KEY_ENTER,KEY_W,KEY_SPACE: _facility(station)
+			KEY_ENTER,KEY_KP_ENTER,KEY_E:
+				if station>=0: _facility(station)
+				else: _message("시설 앞 표시로 이동하거나 표지판을 클릭하세요.")
+			KEY_TAB,KEY_SPACE,KEY_SHIFT,KEY_CTRL,KEY_1,KEY_2,KEY_3,KEY_V:
+				hub.input_edges[k]=true
 			KEY_M: _facility(3)
 			KEY_I: _facility(0)
 			KEY_H: _act("guide")
@@ -553,35 +558,25 @@ func _input(e:InputEvent) -> void:
 	elif k in [KEY_ENTER,KEY_SPACE,KEY_KP_ENTER]:
 		_act(buttons[clampi(focus,0,buttons.size()-1)][1])
 
-func _nearest(x:float) -> int:
-	var best:=0
-	for i in 6:
-		if absf(x-SPOTS[i])<absf(x-SPOTS[best]): best=i
-	return best
-
 func _process(dt:float) -> void:
 	time+=dt
 	age+=dt
+	if screen in LIVE and is_instance_valid(fight):
+		if fight.delay>0: radio.close(self)
+		elif not drill.training and snd.current_slot!=sector*2-int(not (fight.boss_started and not fight.boss_down)):
+			snd.set_scene(sector,fight.boss_started and not fight.boss_down)
 	if screen=="cards" and fight.station!=p.run.get("station",-1): _resume()
 	note_clock=maxf(note_clock-dt,0.0)
 	if screen=="lobby":
-		var axis=int(pad.held.has(KEY_D) or Keys.held(p,KEY_D) or Input.is_key_pressed(KEY_RIGHT))-int(pad.held.has(KEY_A) or Keys.held(p,KEY_A) or Input.is_key_pressed(KEY_LEFT))
-		if axis!=0: target=-1
-		if target>=0:
-			axis=signi(roundi(SPOTS[target]-location))
-			if absf(location-SPOTS[target])<=dt*175+1:
-				location=SPOTS[target]
-				var i=target
-				target=-1
-				_facility(i)
-				return
-		walking=axis!=0
-		if walking: direction=axis
-		location=clampf(location+axis*dt*175,34,606)
-		station=_nearest(location)
-		var goal=location-direction*56.0
-		if goal<31 or goal>609: goal=location+direction*56.0
-		ally_x=move_toward(ally_x,goal,dt*225)
+		hub.speaking=comm.who
+		var dest:=hub.advance(dt,get_local_mouse_position()*.5)
+		station=hub.near_station()
+		lead=hub.active
+		scenery.move_to(hub.left)
+		if dest>=0:
+			_facility(dest)
+			return
+	elif screen=="style": model.tick(self,dt)
 	if screen in LIVE or screen in ["ending","lobby"]:
 		comm.update(self,dt)
 		if screen=="ending":
@@ -672,82 +667,50 @@ func _title_bg() -> void:
 		var c=Color(1,.66,.29,.31+.26*sin(time*2+i))
 		_rect(roundf(xx),roundf(yy),2+(i%4),2,c)
 
-func _title_screen() -> void:
-	_title_bg()
-	_rect(67,81,38,3,GOLD)
-	_txt(118,71,"P A C I F I C    /    R I F T",19,GOLD)
-	_txt(62,121,"태평양의",88,Color("071224"),true)
-	_txt(62,115,"태평양의",88,WHITE,true)
-	_txt(62,212,"균열",120,Color("071224"),true)
-	_txt(62,205,"균열",120,GOLD,true)
-	_txt(70,342,"작전명   전선 보급    /    "+VERSION,22,CYAN,true)
-	_rect(274,267,145,2,Color("ffbf6099"))
-	for i in 3:
-		draw_line(Vector2(275+i*11,275),Vector2(287+i*11,259),GOLD,3)
-	var row=0
-	var entries=[["새 게임","new"],["설정","settings"],["종료","exit"]]
-	if save.valid: entries.push_front(["이어하기" if p.run.is_empty() else "원정 재개","continue"])
-	var by=410 if save.valid else 438
-	for entry in entries:
-		var y=by+row*54
-		var hot=_hit(Rect2(68,y,262,47),entry[1])
-		if hot:
-			_slab(Rect2(68,y,256,47),GOLD)
-			_txt(281,y+9,">",25,INK,true)
-		else:
-			_rect(69,y+10,3,27,Color("dbc8a1"))
-			_fade(70,y,225,47,.8,0)
-		_txt(91,y+10,entry[0],26,INK if hot else WHITE,true)
-		row+=1
-	_txt(68,663,"ENTER   선택       ↑ ↓   이동",16,WHITE)
-	_txt(916,663,"PACIFIC RIFT     /     ALPHA   "+VERSION,16,WHITE,false,300,2)
-
 func _status() -> void:
 	_slab(Rect2(1007,28,228,57),Color("081527ed"),BORDER)
 	_txt(1032,46,"작전 자금",17,SOFT)
 	_txt(1121,43,"%s  C"%p.money,23,GOLD,true,90,2)
 
 func _lobby_screen() -> void:
-	_fade(0,0,1280,160,.9,0,false)
-	draw_texture_rect(CREST,Rect2(38,29,64,64),false)
-	_txt(118,30,"연합 작전기지",31,WHITE,true)
-	_txt(120,69,"UN    /    왕국 연합군     •     전방 거점",16,CYAN)
+	_fade(0,0,1280,158,.90,0,false)
+	draw_texture_rect(CREST,Rect2(37,24,63,63),false)
+	_txt(116,24,"연합 작전기지",31,WHITE,true)
+	_txt(117,64,"UN    /    왕국 연합군     •     전방 거점",16,CYAN)
 	_status()
-	var goal_x=location-direction*56.0
-	for h in [1-lead,lead]:
-		var x=location if h==lead else ally_x
-		var anim="run" if (walking if h==lead else absf(goal_x-ally_x)>2 and walking) else "idle"
-		var face=direction if h==lead else (1 if location>ally_x else -1)
-		var aim=Vector2(face,0)
-		if h==lead:
-			aim=(get_local_mouse_position()-Vector2(roundf(x)*2,489)).normalized()
-			face=-1 if aim.x<0 else 1
-		Actors.draw(self,["brad","hikari"][h],Vector2(roundf(x)*2,568),face,anim,time,p.colors[h],2.0,-1.0,{"speaking":comm.who==h,"aim":aim,"sockets":p.sockets,"slot":0 if h==0 else 3})
-	for i in 6:
-		var x=SPOTS[i]*2
-		var hot=_hit(Rect2(x-88,275,176,90),"walk/"+str(i),false)
-		var onspot=i==station
-		var color=GOLD if i==2 else (CYAN if onspot or hot else WHITE)
-		var y=296 if not onspot else 273+int(sin(time*3)*4)
-		var r=Rect2(x-80,y,160,47)
-		_slab(r,color if onspot else Color("07162aeb"),color if hot or onspot or i==2 else BORDER,7)
-		_txt(x-77,y+12,(Keys.label(p,KEY_W)+"   " if onspot and not touch_enabled() else "")+FACILITIES[i],22,INK if onspot else color,true,154,1)
-		if onspot:
-			draw_colored_polygon(PackedVector2Array([Vector2(x-9,y+53),Vector2(x+9,y+53),Vector2(x,y+63)]),color)
-		else: _rect(x-1,y+47,2,18,color)
-	_fade(0,566,1280,50,0,.9,false)
-	_rect(0,614,1280,106,INK)
-	_rect(0,614,1280,2,BORDER)
-	_portrait(lead,Rect2(30,627,78,78))
-	_txt(125,636,NAMES[lead],23,WHITE,true)
-	if touch_enabled():
-		_txt(125,671,"선발 대원",16,CYAN)
-	else:
-		_txt(125,671,Keys.label(p,KEY_TAB)+"   선발 교대",16,CYAN)
-		_txt(348,635,"%s / %s  이동      %s  이용      M  지도      %s  장비"%[Keys.label(p,KEY_A),Keys.label(p,KEY_D),Keys.label(p,KEY_W),Keys.label(p,KEY_I)],18,WHITE,false,540)
-		_txt(348,671,"표지판을 클릭해 이동     /     지원    "+TOOLS[p.support],16,SOFT)
-	_btn(918,641,145,50,"조작법" if touch_enabled() else "H   조작법","guide",0,18)
-	_btn(1075,641,171,50,"설정" if touch_enabled() else "ESC   설정","settings",0,18)
+	for i in SPOTS.size():
+		var x:float=(SPOTS[i]-hub.left)*2
+		var edge:=x>1215 or x<65
+		if edge and i not in [0,6]: continue
+		if edge: x=1195. if i==6 else 85.
+		var w:=132 if i<4 or i==6 else 121
+		var y:=185 if i!=6 else (174 if edge else 145)
+		if i==0 and edge: y=113
+		var hot:=_hit(Rect2(x-w*.5,y,w,44),"walk/"+str(i),false)
+		var here:=i==station
+		var tint:=GOLD if i==2 else (CYAN if here or hot or hub.use_at==i else WHITE)
+		var label:String=FACILITIES[i]
+		if edge: label=label+"  >" if i==6 else "<  "+label
+		if here: label=_key(KEY_E)+"   "+label
+		_slab(Rect2(x-w*.5,y,w,43),tint if here else Color("07162aeb"),tint if hot or here or i in [2,6] else BORDER,6)
+		_txt(x-w*.5+2,y+10,label,19,INK if here else tint,true,w-4,1)
+		if not edge:
+			_rect(x-1,y+44,2,10,tint)
+			draw_colored_polygon(PackedVector2Array([Vector2(x-6,y+53),Vector2(x+6,y+53),Vector2(x,y+59)]),tint)
+	if hub.left>150:
+		var center:float=(706-hub.left)*2
+		_txt(center-88,158,"U.S. ARMY",16,WHITE,true,176,1)
+		_txt(center-88,178,"RANGE    07",21,GOLD,true,176,1)
+	_fade(0,629,1280,42,0,.75,false)
+	_rect(0,672,1280,48,INK)
+	_rect(0,671,1280,1,BORDER)
+	_rect(27,688,5,15,CYAN)
+	_txt(45,683,NAMES[lead],17,WHITE,true,173)
+	_txt(221,685,_key(KEY_TAB)+"  교대",15,CYAN)
+	var keys:=_key(KEY_W)+_key(KEY_A)+_key(KEY_S)+_key(KEY_D)
+	_txt(345,684,keys+" / 방향키   이동      "+_key(KEY_E)+" / ENTER   시설 이용      "+_key(KEY_I)+"   장비      M   지도",16,WHITE,false,640)
+	_btn(993,679,109,34,"H  조작법","guide",0,16)
+	_btn(1112,679,137,34,"ESC  메뉴","base_menu",0,16)
 
 func _map_screen() -> void:
 	if operations.op:
@@ -801,10 +764,7 @@ func _brief() -> void:
 	_txt(195,244,GOALS[sector-1],24,WHITE,false,886)
 	_txt(195,292,"위협 개체     "+Atlas.BOSSES[sector-1]+"       /       연합 지원     "+TOOLS[p.support],20,CYAN,false,886)
 	_rect(195,349,884,1,BORDER)
-	var controls=["수송진에서 %s 1초   ·   20초 방어 후 철수   /   이동 중 이전 지역으로 복귀 가능"%_key(KEY_W),"%s   실시간 가방      %s   특성 선택      %s   엄폐      %s   넘기      %s   교대"%[_key(KEY_I),_key(KEY_G),_key(KEY_CTRL),_key(KEY_SPACE),_key(KEY_TAB)],"보급지 5곳에서 탄창과 부품을 받으세요. 가방을 열어도 전투는 계속됩니다."]
-	if touch_enabled():
-		controls[0]="수송진에서 이용 1초   ·   20초 방어 후 철수   /   쓰러진 동료 옆에서 이용 2초"
-		controls[1]="화면을 눌러 공격하고 드래그로 조준하세요. 더보기에서 장비와 동료 명령을 선택하세요."
+	var controls=["%s%s%s%s 또는 방향키  ·  8방향 이동      %s  소생 2초 / 철수 요청 1초"%[_key(KEY_W),_key(KEY_A),_key(KEY_S),_key(KEY_D),_key(KEY_X)],"%s   실시간 가방      %s   특성 선택      %s   엄폐      %s   넘기      %s   교대"%[_key(KEY_I),_key(KEY_G),_key(KEY_CTRL),_key(KEY_SPACE),_key(KEY_TAB)],"보급지 5곳에서 탄창과 부품을 받으세요. 가방을 열어도 전투는 계속됩니다."]
 	for i in 3: _txt(195,374+i*39,controls[i],20,WHITE,false,884)
 	_txt(406,540,"선발   /   "+NAMES[lead],17,SOFT)
 	_btn(762,518,317,65,"작전 개시    >", "start",1,26)
@@ -844,9 +804,9 @@ func _style() -> void:
 	for i in 7: _rect(110,260+43*i,445,1,Color("203750"))
 	draw_circle(Vector2(333,410),134,Color("244059"))
 	draw_arc(Vector2(333,410),144,0,TAU,64,BORDER,2)
-	Actors.draw(self,["brad","hikari"][pick],Vector2(326,540),1,"idle",time,p.colors[pick],3.0)
-	_txt(638,215,"복장 색상",26,WHITE,true)
-	_txt(638,254,"선택 즉시 기지와 전투에 적용됩니다.",17,SOFT)
+	model.draw(self)
+	_txt(638,248,"복장 색상",22,WHITE,true)
+	_txt(778,254,"선택 즉시 기지와 전투에 적용됩니다.",16,SOFT)
 	for i in 3:
 		var y=307+79*i
 		var r=Rect2(632,y,505,65)
@@ -874,16 +834,17 @@ func _info() -> void:
 				_txt(x+142,479,["미국 네이비씰 소속 상사","왕국 기사단 소속 기사"][i],17,CYAN)
 				_txt(x+142,511,["낯선 전장에서도 침착함을 잃지 않는다.","자신의 고향과 동료를 끝까지 지킨다."][i],17,SOFT)
 		1:
-			var a=[[_pair(KEY_A,KEY_D),"좌우 이동"],[_pair(KEY_SPACE,KEY_SHIFT),"점프 · 넘기  /  회피"],[_key(KEY_CTRL),"웅크리기 · 엄폐"],["좌클릭  /  우클릭","공격  /  집중 조준 · 단검"],[_key(KEY_F),"브래들리 근접  /  히카리 방어"],[_pair(KEY_1,KEY_2)+"  /  "+_key(KEY_3),"주 / 보조 / 나이프"],[_pair(KEY_R,KEY_V),"탄창 교체  /  상태 확인"],[_key(KEY_B),"공격 방식 전환"],[_key(KEY_TAB),"활성 대원 교대"],[_key(KEY_W),"시설 · 소생 2초 · 철수 요청 1초"],[_pair(KEY_Q,KEY_E),"동료 호출  /  위치 사수"],[_key(KEY_T),"지점 우선 방어 6초"],[_key(KEY_C),"연합 지원  /  원정당 1회"],[_pair(KEY_I,KEY_G),"가방 · 탄창 / 보급지 특성"],["M  /  H","기지 지도  /  조작법"],["ESC  /  F11","일시정지  /  전체 화면"]]
+			var a=[[_key(KEY_W)+_key(KEY_A)+_key(KEY_S)+_key(KEY_D)+"  /  ↑←↓→","기지 · 전장 8방향 이동"],[_pair(KEY_SPACE,KEY_SHIFT),"점프 · 넘기  /  회피"],[_key(KEY_CTRL),"웅크리기 · 엄폐"],["좌클릭  /  우클릭","총기 사격·검격  /  조준·단검"],[_key(KEY_F),"브래들리 근접  /  히카리 방어"],[_pair(KEY_1,KEY_2)+"  /  "+_key(KEY_3),"주 / 보조 / 나이프"],[_pair(KEY_R,KEY_V),"탄창 교체  /  상태 확인"],[_key(KEY_B),"MK18 연속·단발 전환"],[_key(KEY_TAB),"활성 대원 교대"],[_key(KEY_X),"소생 2초 · 철수 요청 1초"],[_pair(KEY_Q,KEY_E),"합류 / 사수 · 기지 시설 이용"],[_key(KEY_T),"지점 우선 방어 6초"],[_key(KEY_C),"연합 지원  /  원정당 1회"],[_pair(KEY_I,KEY_G),"가방 · 탄창 / 보급지 특성"],["M  /  H  /  "+_key(KEY_J),"기지 지도  /  조작법  /  라디오"],["ESC  /  F11","일시정지  /  전체 화면"]]
 			for i in a.size():
 				var x=109+535*int(i/8)
 				var y=254+40*(i%8)
 				_rect(x,y,517,36,DARK)
 				_txt(x+13,y+8,a[i][0],16,GOLD,false,179)
 				_txt(x+205,y+8,a[i][1],17,WHITE,false,305)
+			_txt(126,584,"P226     좌클릭 한 번에 한 발 발사     /     우클릭 유지로 집중 조준",18,CYAN,true,1020,1)
 		2:
 			var labels=["뿔 임프","밤날개","갑옷 악마","심연술사"]
-			var desc=["빠른 돌진","공중 습격","묵직한 일격","마력탄 발사"]
+			var desc=["측면 도약 · 할퀴기","선회 · 급강하","내려찍기 · 베기","마력탄 · 지면 각인"]
 			var count=4 if codex_page in [0,3] else 5
 			for i in count:
 				var x=109+214*i+(107 if count==4 else 0)
@@ -915,7 +876,7 @@ func _info() -> void:
 			var steps=[
 				["전선 돌파","전장의 양끝까지 오갈 수 있습니다. 목표 지점에서 임무를 수행하세요."],
 				["보호 칸","%s로 가방을 열고 물품을 선택한 뒤 위쪽 보호 칸으로 옮기세요."%_key(KEY_I)],
-				["조기 철수","수송진에서 %s를 1초 누른 뒤 20초 동안 지키세요. 섹터마다 두 곳이 있습니다."%_key(KEY_W)],
+				["조기 철수","수송진에서 %s를 1초 누른 뒤 20초 동안 지키세요. 섹터마다 두 곳이 있습니다."%_key(KEY_X)],
 				["보급지","%s로 특성을 고르세요. %s에서 부품을 장착하고 다음 탄창을 지정할 수 있습니다."%[_key(KEY_G),_key(KEY_I)]],
 				["최종 결전","임무를 마치고 우두머리를 쓰러뜨리면 다음 섹터가 열립니다."],
 				["전멸 · 포기","보호 칸 물품과 현장 자금 30%를 회수합니다. 기지 장비와 자금은 안전합니다."]]
@@ -931,86 +892,6 @@ func _key(k:int) -> String:
 
 func _pair(a:int,b:int) -> String:
 	return _key(a)+"  /  "+_key(b)
-
-func _settings() -> void:
-	_frame("설정","SYSTEM    /    OPTIONS")
-	for i in 2:
-		var y=176+i*50
-		var v=p.music if i==0 else p.sounds
-		var id="music/" if i==0 else "volume/"
-		_txt(133,y+11,"배경 음악" if i==0 else "효과음",21,WHITE,true)
-		_btn(492,y,60,43,"−",id+"-1")
-		for n in 10: _rect(575+n*42,y+11,34,21,GOLD if n<v else LITE)
-		_btn(1009,y,60,43,"+",id+"1")
-		_txt(1090,y+12,str(v*10)+"%",18,SOFT)
-	_rect(108,275,1064,1,BORDER)
-	for i in 6:
-		var y=284+50*int(i/2)
-		var x=132+540*(i%2)
-		_txt(x,y+11,["전체 화면   F11","화면 흔들림","섬광 효과","타격 순간 정지","웅크리기 방식","조작키 설정"][i],20,WHITE,true)
-		var id=["fullscreen","shake","flash","impact","toggle_crouch","bindings"][i]
-		var value=p.get(id,false)
-		var txt="켜짐" if value else "꺼짐"
-		if i==4: txt="전환" if value else "누르고 있기"
-		if i==5: txt="변경하기  >"
-		_btn(x+276,y,181,43,txt,id,3 if value or i==5 else 0,18)
-	_txt(132,449,"조작 방식",20,WHITE,true)
-	var modes=["자동  ·  "+("터치" if auto_touch else "PC"),"키보드 · 마우스","터치"]
-	for i in 3:
-		_btn(408+245*i,436,231,51,modes[i],"controls/"+str(i),1 if p.control_mode==i else 0,19)
-	if previous=="lobby":
-		_btn(133,510,200,51,"메인 화면","title")
-		_btn(350,510,200,51,"게임 종료","exit")
-	else: _txt(133,522,"설정과 진행 상황은 자동 저장됩니다.",18,SOFT)
-	_btn(854,511,272,47,"사운드 · 화면 세부 설정","extra",3,17)
-	_closebar()
-
-func _extra()->void:
-	_frame("사운드 · 화면 설정","SYSTEM   /   PRESENTATION")
-	for i in 3:
-		var y=196+i*76
-		var key=["voices","text_speed","shake_power"][i]
-		var step=[1,5,10][i]
-		var value=p[key]
-		_txt(137,y+10,["8비트 대화음","대사 출력 속도","카메라 충격 강도"][i],22,WHITE,true)
-		_btn(533,y,67,46,"−",key+"/"+str(-step))
-		_txt(619,y+10,["%d%%"%(value*10),"%d 글자 / 초"%value,"%d%%"%value][i],22,GOLD,true,296,1)
-		_btn(934,y,67,46,"+",key+"/"+str(step))
-	_txt(137,439,"상황별 조작 안내",22,WHITE,true)
-	_btn(784,427,217,46,"켜짐" if p.tips else "꺼짐","tips",3 if p.tips else 0,20)
-	_txt(136,510,"화면 흔들림을 끄면 충격 강도 설정과 관계없이 화면이 흔들리지 않습니다.",17,SOFT)
-	_closebar()
-
-func _bindings() -> void:
-	_frame("조작키 설정","SYSTEM    /    KEYBOARD")
-	for i in Keys.CODES.size():
-		var x=108+539*int(i/10)
-		var y=178+40*(i%10)
-		_rect(x,y,521,38,DARK)
-		_txt(x+14,y+9,Keys.NAMES[i],18,WHITE)
-		_btn(x+318,y,202,38,"키 입력 대기" if listening==i else _key(Keys.CODES[i]),"listen/"+str(i),1 if listening==i else 3,17)
-	_rect(108,583,1064,1,BORDER)
-	_txt(108,614,"영문·숫자·Shift·Ctrl·Tab·Space  /  중복 시 맞교환  /  M·H 고정",16,SOFT,false,645)
-	_btn(784,601,174,51,"기본값 복원","restore",0,18)
-	_btn(982,601,187,51,"돌아가기","back",0,18)
-
-func _pause_screen() -> void:
-	_rect(0,0,1280,720,Color("050b17aa"))
-	_slab(Rect2(388,36,504,648),Color("081527fa"),BORDER,18)
-	_txt(420,68,"일시정지",41,WHITE,true,440,1)
-	_txt(420,126,Atlas.code(sector)+"    /    "+AREAS[sector-1],19,CYAN,false,440,1)
-	for i in 8:
-		_btn(453,168+55*i,374,45,["전투 계속","원정 가방   ·   전투 재개","무전 기록","조작법","설정","저장 후 메인 화면","원정 재도전","원정 포기"][i],["resume","run/bag","history","guide","settings","suspend","run/stop/retry","run/stop/base"][i],1 if i==0 else 0,19)
-	_txt(419,625,"재개 시 저장된 전장으로 돌아갑니다.",17,SOFT,false,442,1)
-
-func _confirm() -> void:
-	_title_bg()
-	_rect(0,0,1280,720,Color("020b19b8"))
-	_slab(Rect2(309,208,662,304),INK,BORDER,20)
-	_txt(353,252,"새 게임" if screen=="reset" else "게임 종료",37,GOLD,true)
-	_txt(353,324,"이전 작전 기록과 장비를 초기화할까요?" if screen=="reset" else "현재 기록을 남기고 게임을 종료할까요?",23,WHITE)
-	_btn(354,405,258,57,"취소","back")
-	_btn(631,405,294,57,"새 게임 시작" if screen=="reset" else "종료","confirm" if screen=="reset" else "quit",1)
 
 func _result() -> void:
 	_rect(0,0,1280,720,Color("040c1ab9"))
@@ -1051,30 +932,27 @@ func _draw() -> void:
 	buttons.clear()
 	hover=""
 	match screen:
-		"title": _title_screen()
+		"title","base_menu","settings","pause","quit","reset": menu.draw(self)
+		"library","assign": booth.draw(self)
 		"lobby": _lobby_screen()
+		"drill","drill_pause","drill_result": drill.draw(self)
 		"map": _map_screen()
 		"ending": _ending()
 		"world": operations.world(self)
 		"history": comm.history(self)
-		"extra": _extra()
 		"brief": _brief()
 		"loadout","shop": arm.draw(self)
-		"bindings": _bindings()
 		"cards","bag","abort": expedition.draw(self)
 		"style": _style()
 		"info": _info()
-		"settings": _settings()
-		"quit","reset": _confirm()
-		"pause": _pause_screen()
 		"result": _result()
 	if screen in LIVE or screen in ["lobby","ending"]: comm.draw(self)
-	if screen in ["play","lobby"] and touch_enabled(): pad.draw(self,screen=="play")
+	if screen in ["play","lobby"]: radio.draw(self)
 	if screen!="play":
 		Input.set_default_cursor_shape(Input.CURSOR_ARROW if hover=="" else Input.CURSOR_POINTING_HAND)
 	if screen=="cards" and not save.problem: return
 	if note_clock>0 and screen in LIVE and not save.problem:
-		comm._outline(self,4,57,note,CYAN,370)
+		comm._outline(self,40,57,note,CYAN,370)
 	elif note_clock>0 or save.problem:
 		_slab(Rect2(342,17,596,53),INK,RED if save.problem else CYAN,8)
 		_txt(355,32,"저장 실패   /   저장 폴더를 확인해 주세요." if save.problem else note,20,RED if save.problem else CYAN,true,570,1)

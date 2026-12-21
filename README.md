@@ -1,41 +1,79 @@
-# Pacific Rift · 웹 ALPHA 0.5.0 전선의 주파수
+# Pacific Rift · ALPHA 0.9.0
 
-[게임 실행](https://pacific-rift.vercel.app) · [0.5.0 변경 사항](CHANGELOG_0.5.0.md)
+[웹 실행](https://pacific-rift.vercel.app) · `docs/`는 0.9.0 Web 빌드, `game/`은 0.9.0 Godot 프로젝트입니다.
 
-웹 버전은 원본 Windows 배포판의 Godot 4.8 게임 데이터와 `web050/`의 터치 조작 코드를 사용합니다. 설정 오른쪽 위에서 자동, 키보드·마우스, 터치 중 하나를 고르면 브라우저에 저장됩니다. Windows 전용 FFmpeg와 로컬 음악 폴더 연동은 웹에서 지원하지 않습니다.
+Windows x86-64 · Godot 4.8 stable · GL Compatibility
 
-웹 빌드를 재생성하려면 저장소 루트에서 `python3 web050/build.py /경로/PacificRift_Play_0.5.0.zip`을 실행하세요. 원본 ZIP은 별도 보관합니다. 스크립트는 파일 해시를 검증하고 실행 파일에서 게임 데이터만 읽습니다. 변경된 `docs/`를 main에 올리면 Vercel이 게시합니다.
+## 개발 실행
 
-아래 자료와 `game/` 편집 프로젝트는 이전 0.4.0 버전입니다. 0.5.0 웹 빌드를 이 프로젝트로 덮어쓰지 마세요.
+프로젝트는 `game/project.godot`입니다. Godot 프로젝트 관리자에서 가져온 뒤 F5를 누릅니다. 캠페인 식별자와 저장 버전 4를 유지하므로 실제 게임과 개발 실행은 같은 기본 저장 위치를 사용합니다. 테스트에는 별도 APPDATA 폴더를 사용하세요.
 
-# Pacific Rift · ALPHA 0.4.0
+- `actors.gd`의 대원 렌더러는 `hero_parts.gd`와 `hero_art.gd`에서 120×96 도트 시트를 조립합니다. 기준점은 (60, 90)입니다. 기존 장비 그림과 원본 의상 마스크를 함께 두어야 합니다.
+- `menu_ui.gd`, `menu_symbols.gd`와 `actor_preview.gd`는 설정, 메뉴 카드와 외형 미리보기를 그립니다.
+- `soundtrack_ui.gd`에서 보관함과 곡 배정표를 제어합니다. `music_library.gd`는 파일 경로와 29개 구간을 별도 파일에 보관합니다. 0은 메인 공용, 2n−1은 섹터 n의 전투, 2n은 보스전입니다. `music_decoder.gd`가 로컬에서 변환하고 `soundtrack.gd`가 믹스와 곡 전환을 관리합니다.
+- `radio.gd`에서 전투 UI를 제어합니다. `battle.gd`에서 라디오가 열릴 때만 월드 경과 시간을 0.25배로 처리합니다.
+- `compile_us_map.py`는 기존 미국 지도를 다시 생성할 때 사용하는 선택 도구입니다. 실행과 내보내기에는 필요하지 않습니다.
 
-Godot 4.8 stable, Windows x86-64. `game/project.godot`를 열어 F5로 실행합니다. 내보내기 템플릿을 설치하고 Windows Desktop을 선택하면 단일 EXE로 배포할 수 있습니다. 새 프로젝트 폴더에서 내보낼 때 출력 폴더를 먼저 만드세요.
+## 0.9.0 전투와 조준
 
-### 데이터
+- `battle.gd`에서 P226의 좌클릭 누름 횟수를 처리합니다. `sights.gd`에서 조준 표시와 ACOG 집중 배율을 정의합니다. `training.gd`의 예비 탄창 지급은 훈련실의 별도 보급 입력으로만 진행합니다.
+- `mod_profiles.gd`에서 드럼탄창과 P226 소음기의 도트 모양을 재정의합니다. `equipment.gd`의 19번은 삭제된 P226 소염기 자리입니다. 0.8.0 저장본을 읽을 때 뒤에 오는 20·21번의 의미를 유지하기 위해 번호를 비워 둡니다.
+- 소음기 효과음 6개가 포함되어 있습니다. 음원을 다시 만들려면 Python에 NumPy를 설치하고 루트에서 `python compile_suppressed.py`를 실행한 뒤 프로젝트를 다시 가져오세요.
+- `gunplay_check.gd`는 클릭, 탄창 고갈, 부품 보정, 저장 호환, 광학 효과를 검사합니다. `aim_check.gd`는 상하 조준과 무장 동작에서 양팔과 총기의 위치를 확인합니다.
 
-- `scripts/equipment.gd`는 장비 22종과 능력치 계산을 관리합니다. 프로필의 부품 ID는 버전 4 전용입니다. 원정 중 장착은 기지 프리셋과 분리됩니다.
-- `scripts/magazines.gd`는 탄창 고유 번호와 잔량 및 교체 완료 처리를 담당합니다. 현장 특성과 보상은 `expedition.gd`와 `depot.gd`, 플레이어와 적의 행동은 `battle.gd`에서 확인할 수 있습니다.
-- `art/gear`에는 첨부 무장의 전투 시트와 장비 카드, 확대용 그림 및 메타데이터가 있습니다. 조준경 등 신규 부품의 개별 외형은 이번 범위에 포함되지 않습니다. 캐릭터 원본과 완성된 레이어는 `art/heroes`에 있습니다. 기존 `prepare_hero_layers.py`는 최초 영웅 레이어 생성용 참고 도구입니다.
-- 브라보 배경 장비는 `traffic_bravo.gd`, 엄폐물은 `cover_art.gd`에 있습니다. 미국 지도는 `usa.gd`로 포함되어 있어 오프라인에서 동작합니다. 재생성할 경우에만 pyshp 3.x가 필요합니다. 프로젝트 상위 폴더에서 `python compile_us_map.py cb_2025_us_state_5m.zip`을 사용합니다.
-- 제작에 제공된 캐릭터 및 장비 시트와 사운드는 개인 플레이 테스트용입니다. 라이선스 고지는 `game/fonts`에 있습니다.
+- `scope_zoom`은 배율의 100배인 정수로 저장합니다. 100부터 135까지이며 기존 저장본은 135를 사용합니다. `training_ui.gd`의 `kit`이 훈련용 모딩과 원정 저장 데이터를 분리합니다. `radio.gd`는 현재 화면에 따라 기지와 전투의 라디오 상태를 구분합니다.
+- `controls_check.gd`는 실제 메뉴 입력으로 배율과 음량 저장, 기지 라디오, 모의 전투 세 모드의 부품 변경과 탄창 지정, 훈련 종료 시 캠페인 상태를 검사합니다.
 
-### 테스트
+## 부착물과 기지
 
-아래 명령은 이 문서가 있는 폴더를 기준으로 합니다. Godot 콘솔 실행 파일을 `godot`으로 표기했습니다. 실제 저장 파일은 `user://campaign_v4.json`이며 검사용 저장 슬롯은 분리됩니다.
+- `attachments.gd`는 `equipment.gd`의 저장 ID를 그림 레이어에 연결합니다. `attachment_layers.gd`의 피벗과 합성 순서를 사용하고, 전투에서는 실제 탄창과 장전 단계를 반영합니다. 왼쪽 원화는 대원 전체를 반전하기 전에 한 번 정렬합니다.
+- `game/art/mods`에는 실행에 필요한 PNG가 모두 들어 있습니다. 원본 ZIP에서 다시 가져올 때만 `python compile_attachments.py Pacific_Rift_Attachments.zip`을 실행합니다. 원본의 World, Inventory 폴더가 있는 디렉터리를 `attachments_check.gd` 실행 명령 뒤에 `-- "원본 폴더 경로"`로 전달하면 완성 예시와 픽셀 단위로 대조합니다.
+- `base_field.gd`는 전투 코드를 상속해 바닥 이동, 엄폐와 동료 대형을 처리합니다. 시설 이용은 사수 키 또는 Enter로 작동합니다. `range_gate.gd`는 벽 원근, 통행 한계와 자동문을 함께 처리합니다.
+- `outpost_check.gd`는 기지 이동, 시설 접근과 장비 반영을 검사합니다. `seam_check.gd`는 하단 조준과 대기 동작의 팔, 망토와 허벅지를 검사합니다.
+
+## 합동 훈련
+
+- `main.gd`의 7번째 시설은 `training_ui.gd`에서 여는 훈련실입니다. `range_room.gd`에서 훈련동을 그립니다. `training.gd`는 본편 전투의 이동과 명중 판정을 상속합니다. 훈련 전용 원정 복사본에서만 동작하며 보상과 체크포인트 신호는 연결하지 않습니다.
+- `formation.gd`에서 합류 중 위치와 목표를 관리합니다. `garment_motion.gd`는 옷의 상대 변위를 계산합니다. 화면용 상태는 캠페인에 저장되지 않습니다.
+- `training_check.gd`는 입력, 튜토리얼, 자유 훈련, 도전과 저장 격리를 확인합니다. `formation_check.gd`는 30·60·120FPS에서 대형, 위치 명령, 조준 반전과 착지를 확인합니다. `uniform_check.gd`는 흉갑의 높이를 다섯 단계로 바꿔 연결 상태를 검사합니다.
+
+## 전투 좌표와 스프라이트
+
+- 전투 평면의 위치는 `x`와 `depth`입니다. `y`는 점프와 비행에만 사용합니다. 투영은 `_at()`, 그림자는 `_foot()`, 근접 거리는 `_dist()`를 사용합니다. 깊이 범위는 −60에서 +46까지이고 발 기준선은 284입니다.
+- `battlefield.gd`는 14개 섹터의 바닥과 길 안내를 그립니다. 적, 엄폐물, 보급지, 두 대원은 발 위치를 기준으로 정렬합니다. `combat_fx.gd`는 전투와 별도의 난수열로 화면 효과를 그립니다.
+- `hero_parts.gd`에서 원본 의상을 분리하고 `hero_art.gd`에서 팔과 하체를 조립합니다. `continuity_check.gd`가 투명도 마스크를 따라가며 분리된 조각과 허리의 불연속을 검사합니다. `depth_check.gd`는 실제 키 이벤트로 이동과 엄폐를 검증합니다.
+
+- `actors.gd`는 움직임을 바라보는 방향 기준으로 양자화합니다. `hero_art.gd`의 `_stride_leg`는 일반·낮은 걸음을 12단계로 만들고 `_kneel`은 무릎과 발을 고정한 채 골반과 조끼의 높이를 바꿉니다. `direction_check.gd`는 방향별 하체의 독립성, 연결성, 발 위치와 엄폐 시 허벅지를 검사합니다.
+- `assault.gd`는 악마의 이동 경로와 공격 범위를 정의합니다. `battle.gd`에서 월드 좌표로 판정하고 `attack_art.gd`에서 지면에 투영합니다. `assault_check.gd`는 이동과 도약 중 재개, 타원 안과 밖의 판정, 예고 좌표 고정을 검사합니다.
+
+## 테스트와 내보내기
+
+아래 PowerShell 명령은 이 README가 있는 디렉터리에서 실행합니다. `godot`은 Godot 4.8 콘솔 실행 파일을 가리킵니다. 스프라이트 테스트에 필요한 화면 출력은 마지막 두 렌더링 명령에서 확인합니다.
 
 ```powershell
+$env:APPDATA = Join-Path $PWD "qa/profile"
+$env:LOCALAPPDATA = Join-Path $PWD "qa/local"
+New-Item -ItemType Directory -Force -Path $env:APPDATA, $env:LOCALAPPDATA, "out" | Out-Null
 godot --headless --path game --import
-godot --headless --path game --script res://tests/save_check.gd
-godot --headless --path game --script res://tests/expedition_check.gd
-godot --headless --path game --script res://tests/field_check.gd
-godot --headless --path game --script res://tests/ui_input_check.gd
-godot --headless --path game --script res://tests/audio_check.gd
-godot --headless --path game --script res://tests/battle_check.gd
+foreach ($suite in @("controls_check","gunplay_check","aim_check","attachments_check","seam_check","outpost_check","training_check","formation_check","uniform_check","direction_check","assault_check","depth_check","continuity_check","fx_check","save_check","menu_check","ui_input_check","sprites_check","expedition_check","field_check","audio_check","music_decode_check","soundtrack_check","frequency_check")) {
+    godot --headless --path game --script "res://tests/$suite.gd"
+    if ($LASTEXITCODE -ne 0) { throw $suite }
+}
+godot --headless --path game --script res://tests/battle_check.gd -- --matrix
 godot --headless --path game --script res://tests/battle_check.gd -- --matrix --hikari
-godot --headless --path game --script res://scripts/scenery_preview.gd
-godot --path game --script res://tests/sprites_check.gd
+godot --headless --path game --script res://tests/uniform_check.gd -- "$PWD/out/Uniform_0.9.0.png"
+godot --headless --path game --script res://tests/direction_check.gd -- "$PWD/out/Directions_0.9.0.png" --board
+godot --path game --script res://tests/sprites_check.gd -- "$PWD/out/Motions_0.9.0.png"
+godot --path game --script res://tests/fx_check.gd -- --sheet
 godot --path game -- --verify
+godot --headless --path game --export-release "Windows Desktop" "$PWD/out/PacificRift_0.9.0.exe"
+Copy-Item -Recurse -LiteralPath tools, Licenses -Destination out
 ```
 
-`--verify`는 검증 프로필을 초기화하고 전투와 메뉴를 자동으로 실행합니다. 렌더링이 켜진 상태에서는 `user://checks`에 화면과 검증 결과를 남깁니다. `tests/showcase.gd`는 별도 원정으로 만든 시연 영상용 스크립트입니다. Godot의 Movie Maker로 30FPS 녹화할 수 있습니다.
+`--verify`는 자체 검사 프로필로 14개 섹터를 진행합니다. 음악 재생은 이 모드에서 비활성화됩니다. 실제 파일과 라디오는 `frequency_check.gd`, 음향은 `audio_check.gd`, 형식과 전환은 `music_decode_check.gd`와 `soundtrack_check.gd`를 사용합니다. 과거 0.4.0 저장본 복사본을 테스트 프로필의 PacificRift/old_test_040.json에 두면 진행 중인 원정 재개도 확인합니다.
+
+동영상은 Godot Movie Maker에서 `--fixed-fps 30 --write-movie <절대경로.avi> --script res://tests/showcase.gd`로 렌더링할 수 있습니다.
+
+## 배포 구성
+
+Windows 내보내기 템플릿을 설치하고 실행 파일과 같은 경로에 tools와 Licenses 폴더를 둡니다. 실행 시 외부 프로그램을 설치하거나 네트워크에 연결하지 않습니다. 신규 플레이어용 저장 파일, 외부 음악, 변환 캐시, 구버전 대원 그림은 소스 패키지에 넣지 않았습니다. FFmpeg 실행 파일과 소스 배포본, 빌드 정보, 라이선스, 고지는 tools 폴더에 있습니다. 게임에 제공된 그림과 사운드는 개인 플레이 테스트용입니다.

@@ -47,7 +47,7 @@ static func candidate(h:Dictionary,slot:int,manual:bool)->int:
 	var best:int=0 if manual and h.ammo[slot]<h.capacity[slot] else h.ammo[slot]
 	var serial:=-1
 	for mag in h.mags[slot]:
-		if mag.remaining<=0: continue
+		if mag.remaining<=0 or mag.slot!=slot or mag.id==h.loaded_id[slot]: continue
 		if manual and mag.id==h.next_mag[slot]: return int(mag.id)
 		if mag.remaining>best:
 			best=mag.remaining
@@ -57,8 +57,10 @@ static func candidate(h:Dictionary,slot:int,manual:bool)->int:
 static func commit(h:Dictionary,p:Dictionary)->bool:
 	var slot:int=h.reload_slot
 	var index:=-1
+	if slot not in [0,1] or h.reserved_id<0: return false
 	for i in h.mags[slot].size():
-		if h.mags[slot][i].id==h.reserved_id:
+		var item:Dictionary=h.mags[slot][i]
+		if item.id==h.reserved_id and item.id!=h.loaded_id[slot] and item.slot==slot and item.remaining>0 and item.remaining<=item.capacity:
 			index=i
 			break
 	h.reserved_id=-1

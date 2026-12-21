@@ -23,12 +23,11 @@ const F2 := 0xffA04b
 const LEAD := 0x43445a
 const FLARE := 0x82fdfa
 static var frames := {}
-static var uniform_shades: Dictionary = {}
 var img:Image
+var emitter:=Vector2.INF
+var nozzle:=Vector2.INF
 var dx := 0
 var dy := 0
-var d:Array
-var c:Array
 var phase := 0.0
 var f := 0
 var act := ""
@@ -39,41 +38,29 @@ var lift := 0
 var lean := 0
 var run := false
 var hit := false
-var step_phase := 0.0
-var striding := false
-var elevation:=0
-var kneel:=false
-var peek:=false
-var air:=0
-var combo:=0
-var parrying:=false
-var slot:=0
-const HeldGear = preload("res://scripts/held_gear.gd")
-var left_row := false
-var reload_empty := false
-var vault_width:=76
-var precision:=false
-var rescue:=false
-var emotion:="idle"
-var talking:=false
-var uniform := 0
-var blinking := false
-var sprite_head := Vector2i.ZERO
+var charge:=0
+var diving:=false
 const HeroArt=preload("res://scripts/hero_art.gd")
-const Faces=preload("res://scripts/art_faces.gd")
 const Bravo=preload("res://scripts/art_bravo.gd")
 const EMOTES:=["idle","focus","attack","hit","lowHP","talk","victory","down"]
-const FACE_HEIGHT:=81
 const VAULT_DURATION:=0.42
-const AIM_STEP:=PI/9.0
-const SELF_ACTIONS:=["vault","reload","pickup","revive","swap","switch","land"]
+const AIM_STEP:=PI/36.0
+const SELF_ACTIONS:=["vault","reload","pickup","revive","swap","switch","land","inspect"]
 
 ## Only discrete pose values belong in the frame cache, never a cursor or a timer.
 static func _pose(kind:String,action:String,t:float,h:Dictionary)->Dictionary:
 	var state:=action
 	var frame:=-1
 	var aim:Vector2=h.get("aim",Vector2.RIGHT)
-	var angle:=clampi(roundi(atan2(aim.y,absf(aim.x))/AIM_STEP),-3,3)
+	var visual:float=h.get("visual_aim",atan2(aim.y,absf(aim.x)))
+	var angle:=clampi(int(h.get("pose_pitch",roundi(visual/AIM_STEP))),-18,18)
+	# World travel is independent of the weapon's facing. Only eight relative
+	# directions (plus planted) enter the sprite cache, never raw velocities.
+	var travel:=Vector2(float(h.get("vx",0.0))*signf(h.get("face",1)),float(h.get("vdepth",0.0))/.78)
+	var gait:=Vector2i.ZERO
+	if travel.length()>5.0:
+		gait=Vector2i(Vector2.from_angle(snappedf(travel.angle(),PI*.25)).round())
+	if h.get("gait_key",-1)>=0: gait=Vector2i(Vector2.from_angle(h.gait_key*PI*.25).round())
 	var in_air:=0
 	var width:=76
 	var chain:int=h.get("combo",0)
@@ -81,6 +68,9 @@ static func _pose(kind:String,action:String,t:float,h:Dictionary)->Dictionary:
 	var reload_from_empty := false
 	var low:bool=h.get("crouch",false)
 	var active_hit:=action in ["attack","alt","melee"]
+	var bore_angle:=angle
+	if kind=="brad" and gear<2 and active_hit:
+		bore_angle=clampi(roundi(atan2(aim.y,absf(aim.x))/AIM_STEP),-18,18)
 	var vault_time:float=h.get("vault",0.0)
 	if action=="down":
 		low=false
@@ -108,6 +98,9 @@ static func _pose(kind:String,action:String,t:float,h:Dictionary)->Dictionary:
 			if h.get("y",284.0)<283.8:
 				in_air=clampi(roundi((h.get("vy",0.0)+382)/95.0)+1,1,9)
 			frame=clampi(roundi(11*(1.0-float(h.reload_time)/maxf(h.get("reload_total",1.0),0.01))),0,11)
+		elif h.get("inspect",0.0)>0 and h.get("checking",true) and action=="idle" and not h.get("precision",false):
+			state="inspect"
+			frame=clampi(roundi(11*(1.0-float(h.inspect)/2.0)),0,11)
 		elif h.get("pickup",0.0)>0 and not active_hit:
 			state="pickup"
 			frame=clampi(roundi(11*(1.0-float(h.pickup)/0.40)),0,11)
@@ -124,9 +117,11 @@ static func _pose(kind:String,action:String,t:float,h:Dictionary)->Dictionary:
 				state="jump"
 				frame=in_air
 		elif low and state in ["idle","run","crouch","crouchwalk","peek"]:
-			state="crouchwalk" if absf(h.get("vx",0.0))>5.0 or action in ["crouchwalk","run"] else "crouch"
+			state="crouchwalk" if maxf(absf(h.get("vx",0.0)),absf(h.get("vdepth",0.0)))>5.0 or action in ["crouchwalk","run"] else "crouch"
 	if state in SELF_ACTIONS or state=="down": angle=0
 	if action in ["crouch","crouchwalk","peek"]: low=true
+	var peek_default:=1.0 if low and (h.get("peek",false) or action=="peek") else 0.0
+	var rise:=roundi(6.0*clampf(h.get("visual_peek",peek_default),0,1)) if low else 0
 	var show_counter:bool=h.get("counter",false) or h.get("parry",0.0)>0.0
 	var mood:String=h.get("emotion","")
 	if mood not in EMOTES:
@@ -138,25 +133,32 @@ static func _pose(kind:String,action:String,t:float,h:Dictionary)->Dictionary:
 		elif active_hit or show_counter: mood="attack"
 		elif h.get("hp",100)<h.get("maxhp",100)*0.25: mood="lowHP"
 		elif h.get("precision",false) or action in ["guard","run","dodge","vault","peek"]: mood="focus"
-	return {"state":state,"f":frame,"aim":angle,"air":in_air,"reach":width,
-		"low":low,"peek":low and (h.get("peek",false) or action=="peek"),
+	var mods:=HeroArt.Held.Mods.loadout(gear,h,frame if state=="reload" else -1) if kind=="brad" and gear<2 else []
+	return {"state":state,"mods":mods,"cloth":h.get("cloth",0),"gait":gait,"f":frame,"aim":angle,"bore":bore_angle,"air":in_air,"reach":width,
+		"low":low,"lift":clampi(roundi(h.get("sight_lift",float(h.get("precision",false)))*4.),0,4) if kind=="brad" and gear<2 else 0,"rise":rise,"peek":low and (h.get("peek",false) or action=="peek"),
 		"slot":gear,"empty":reload_from_empty,"combo":chain if kind=="hikari" and active_hit else 0,
 		"parry":show_counter,"precision":h.get("precision",false),"emotion":mood,
 		"talking":bool(h.get("speaking",false)) or mood=="talk",
 		"blink":state=="idle" and HeroArt.blinking(kind,t)}
 
-static func draw(canvas:CanvasItem,kind:String,pos:Vector2,facing:int,action:String,t:float,palette:int=0,scale_factor:float=1.0,run_time:float=-1.0,pose:Dictionary={}) -> void:
+static func draw(canvas:CanvasItem,kind:String,pos:Vector2,facing:int,action:String,t:float,palette:int=0,scale_factor:float=1.0,run_time:float=-1.0,pose:Dictionary={}) -> Array:
 	var params:Dictionary={}
 	if kind in ["brad","hikari"]:
 		params=_pose(kind,action,t,pose)
 		if kind=="brad": params.left_row=facing<0
 		action=params.state
-	elif kind=="boss" and palette>=3:
-		palette=3+clampi(pose.get("boss_skin",palette-3),0,10)
+	else:
+		if kind=="boss" and palette>=3:
+			palette=3+clampi(pose.get("boss_skin",palette-3),0,10)
+		if pose.get("wind",0.0)>0:
+			params.charge=clampi(1+floori(5*(1.-pose.wind/maxf(.01,pose.get("wind_total",1.0)))),1,5)
+		if pose.get("flight","")=="dive": params.diving=true
 	var rate := 10
 	var count := 12
 	match action:
-		"run": rate=17
+		"run": rate=20
+		"crouchwalk": rate=15
+		"idle": rate=5 if kind in ["brad","hikari"] else 10
 		"attack","melee","alt": rate=28
 		"jump","guard","hurt","dodge": rate=14
 		"down": count=1
@@ -164,23 +166,29 @@ static func draw(canvas:CanvasItem,kind:String,pos:Vector2,facing:int,action:Str
 	if action in ["attack","alt","melee"]:
 		var duration:=0.35
 		match kind:
-			"brad": duration=0.12 if action=="attack" else (0.38 if action=="alt" else 0.30)
+			"brad": duration=0.12 if action=="attack" else (0.16 if action=="alt" else 0.30)
 			"hikari": duration=0.46 if action=="alt" else 0.32
 			"mage","boss": duration=0.46
 			"bat","imp": duration=0.25
 		frame=clampi(int(t*12.0/duration),0,11)
 		if kind=="brad" and action=="attack" and params.slot==0: frame=mini(3,frame/3)
 	if params.get("f",-1)>=0: frame=params.f
-	var stride:=int(run_time*17)%12 if run_time>=0.0 else -1
+	# A planted crouch boot travels 5 pixels per cell (regular steps ~8).
+	var pace:=32 if params.get("low",false) else 20
+	var stride:=int(run_time*pace)%12 if run_time>=0.0 else -1
+	if action in ["run","crouchwalk"] and pose.has("walk_cycle"):
+		frame=posmod(floori(pose.walk_cycle*pace),12)
+		stride=frame
 	if action in SELF_ACTIONS or params.get("air",0)>0: stride=-1
-	if action in ["reload","switch"] and absf(pose.get("vx",0.0))>15 and not params.get("air",0):
-		stride=int((run_time if run_time>=0.0 else t)*17)%12
+	if action in ["reload","switch","guard"] and maxf(absf(pose.get("vx",0.0)),absf(pose.get("vdepth",0.0)))>15 and not params.get("air",0):
+		stride=posmod(floori(pose.get("walk_cycle",run_time if run_time>=0.0 else t)*pace),12)
 	if kind not in ["brad","hikari","boss"]: palette=0
 	var key := "%s_%s_%d_%d_%d_%s"%[kind,action,palette,frame,stride,params]
 	if not frames.has(key):
-		var image:Image = new().paint(kind,action,frame,palette,stride,params)
+		var painter:=new()
+		var image:Image = painter.paint(kind,action,frame,palette,stride,params)
 		var used:=image.get_used_rect()
-		frames[key] = [ImageTexture.create_from_image(image.get_region(used)),Vector2(used.position-BASE)]
+		frames[key] = [ImageTexture.create_from_image(image.get_region(used)),Vector2(used.position-BASE),painter.emitter,painter.nozzle]
 		if frames.size()>1500:
 			var expired:=frames.keys().slice(0,120)
 			for old in expired: frames.erase(old)
@@ -192,34 +200,18 @@ static func draw(canvas:CanvasItem,kind:String,pos:Vector2,facing:int,action:Str
 	canvas.draw_set_transform(pos.round(),rot,Vector2(flip,1)*scale_factor)
 	canvas.draw_texture(frames[key][0],frames[key][1])
 	canvas.draw_set_transform(Vector2.ZERO)
+	return frames[key]
 
 func paint(kind:String,action:String,frame:int,palette:int,stride:int=-1,params:Dictionary={})->Image:
 	img=Image.create(SIZE.x,SIZE.y,false,Image.FORMAT_RGBA8)
-	uniform=clampi(palette,0,2)
-	if kind in ["hikari","brad"]:
-		left_row=params.get("left_row",false)
-		reload_empty=params.get("empty",false)
-		slot=params.get("slot",0 if kind=="brad" else 3)
-		var state := HeroArt.mode(kind,action,params)
-		if not state.is_empty():
-			var imported := HeroArt.field_frame(kind,state,frame,uniform)
-			if imported != null:
-				img.blit_rect(imported,Rect2i(Vector2i.ZERO,HeroArt.CELL),BASE-HeroArt.PIVOT)
-				if kind=="brad":
-					c=HeroArt.shades(0,uniform)
-					_field_gear(state,frame)
-				return img
-	if not uniform_shades.has(uniform):
-		uniform_shades[uniform]=[HeroArt.shades(0,uniform),HeroArt.shades(1,uniform)]
-	c=uniform_shades[uniform][0]
-	d=uniform_shades[uniform][1]
+	if kind in ["brad","hikari"]:
+		HeroArt.new().paint(self,kind,action,frame,clampi(palette,0,2),stride,params)
+		return img
 	f=frame
 	act=action
 	run=act=="run" or act=="crouchwalk"
 	hit=act in ["attack","alt","melee"]
 	phase=TAU*f/12.0
-	step_phase=TAU*stride/12.0 if stride>=0 else phase
-	striding=run or stride>=0
 	motion=roundi(sin(phase)*14) if run else 0
 	sway=roundi(2*sin(phase))
 	lift=roundi(2*cos(phase*2)) if run else roundi(sin(phase))
@@ -228,63 +220,18 @@ func paint(kind:String,action:String,frame:int,palette:int,stride:int=-1,params:
 		swing=sin(PI*pow(f/11.0,0.68))
 		lean=roundi(swing*6)-1
 		lift=roundi(swing*3)
-		if kind=="brad" and act!="melee":
-			lean=-1 if f<2 else 0
-			lift=0
-		if striding: lift+=roundi(1.2*cos(step_phase*2))
 	match act:
 		"jump": lean=4; lift=1
 		"hurt","down": lean=-6; lift=4
-		"dodge": lean=12; lift=12 if kind in ["hikari","brad"] else 2
+		"dodge": lean=12; lift=2
 		"guard": lean=1; lift=5
-	if kind in ["brad","hikari"]:
-		elevation=params.get("aim",0)
-		air=params.get("air",0)
-		kneel=params.get("low",act in ["crouch","crouchwalk","peek","revive"])
-		peek=params.get("peek",act=="peek")
-		parrying=params.get("parry",false)
-		combo=params.get("combo",0)
-		vault_width=params.get("reach",76)
-		precision=params.get("precision",false)
-		emotion=params.get("emotion","idle")
-		talking=params.get("talking",emotion=="talk")
-		blinking=params.get("blink",false)
-		rescue=act in ["revive","pickup"]
-		if precision: lean+=2
-		if parrying and act=="guard": lean=-3
-		if air:
-			lean+=3
-			lift=roundi(2*sin(air*PI/10.0))
-		if kneel:
-			lean=7 if peek else 5
-			lift=(8 if peek else 21)+(roundi(cos(phase*2)) if striding else 0)
-		match act:
-			"vault":
-				lean=[3,7,10,13,15,16,16,14,11,6,1,-2,-2,1,4,6][f]
-				lift=[8,9,7,7,6,5,4,5,5,6,7,8,8,6,6,9][f]
-			"land":
-				lift=roundi(11*sin(PI*(f+2)/13.0)); lean=lift/2
-			"switch":
-				lean-=roundi(3*sin(PI*f/11.0))
-				lift+=roundi(2*sin(PI*f/11.0))
-			"swap":
-				lean=roundi(-4*sin(PI*f/11.0)); lift+=roundi(3*sin(PI*f/11.0))
-			"pickup":
-				lift=roundi(19*sin(PI*f/11.0)); lean=roundi(11*sin(PI*f/11.0))
-			"revive":
-				lift=20+sway; lean=10+sway
-			"dodge":
-				lean=12; lift=13+sway
-		if act=="melee" and kind=="brad":
-			lean+=roundi(4*swing)
-			lift+=roundi(2*swing)
-		if emotion=="hit" and not hit and not kneel and act!="vault":
-			lean-=3
-			lift+=2
-		sprite_head=head_anchor(kind=="hikari")
+	charge=int(params.get("charge",0))
+	diving=params.get("diving",false)
+	if charge:
+		lean=-charge
+		lift=charge if kind in ["imp","knight"] else -charge
+		swing=-charge*.10
 	match kind:
-		"hikari": heroine()
-		"brad": soldier()
 		"bat": bat()
 		"imp": imp()
 		_:
@@ -295,13 +242,6 @@ func paint(kind:String,action:String,frame:int,palette:int,stride:int=-1,params:
 func origin(x:int=0,y:int=0):
 	dx=BASE.x+x
 	dy=BASE.y+y
-
-func head_anchor(girl:bool)->Vector2i:
-	var x:=(1 if girl else 2)+(1 if run or act=="vault" or rescue else 0)
-	var y:=clampi(elevation,-2,2)+(1 if rescue else 0)
-	if emotion in ["lowHP","down","hit"]: y+=1
-	if emotion=="victory": y-=1
-	return Vector2i(lean+x,lift+y-FACE_HEIGHT)
 
 func box(col:int,x:int,y:int,w:int=1,h:int=1):
 	img.fill_rect(Rect2i(x+dx,y+dy,w,h),Color.hex((col<<8)|255))
@@ -361,101 +301,6 @@ func star(x:int,y:int,col:int=GL):
 	box(G,x-3,y,7)
 	box(IVORY,x,y)
 
-func legs(girl:bool):
-	origin()
-	for side in [1,-1]:
-		var near:bool=side<0
-		var hip:=Vector2(4*side,-37+lift)
-		var foot:=Vector2(8*side,-4)
-		var knee:=Vector2(8*side+3,-20+lift*0.5)
-		if act=="vault":
-			# Lead knee clears the rim first. The trailing leg follows two poses later.
-			var q:=clampi(f+(0 if near else -1),0,15)
-			var leads:=[Vector2(11,-4),Vector2(11,-17),Vector2(15,-21),Vector2(17,-24),
-				Vector2(17,-24),Vector2(20,-25),Vector2(21,-24),Vector2(24,-23),
-				Vector2(28,-23),Vector2(31,-22),Vector2(30,-18),Vector2(25,-16),
-				Vector2(22,-12),Vector2(19,-8),Vector2(15,-5),Vector2(12,-4)]
-			var trails:=[Vector2(-14,-4),Vector2(-18,-8),Vector2(-22,-14),Vector2(-23,-18),
-				Vector2(-25,-22),Vector2(-23,-24),Vector2(-18,-25),Vector2(-13,-26),
-				Vector2(-8,-26),Vector2(-5,-25),Vector2(-4,-24),Vector2(-7,-24),
-				Vector2(-10,-23),Vector2(-10,-18),Vector2(-10,-8),Vector2(-12,-4)]
-			foot=leads[q] if near else trails[q]
-			if near:
-				knee=Vector2(13+roundi(4*sin(f*PI/15.0)),minf(-18,-36+lift*0.55))
-			else:
-				knee=Vector2(-9+roundi(15*sin(f*PI/15.0)),-16-roundi(12*sin(f*PI/15.0)))
-		elif kneel or rescue:
-			var fold:=clampf(lift/19.0,0.0,1.0)
-			var walk:=roundi(9*sin(step_phase)*side) if striding else 0
-			var raised:=roundi(4*maxf(0.0,cos(step_phase)*side)) if striding else 0
-			if near:
-				foot=Vector2(14+walk,-4-raised)
-				knee=Vector2(11+fold*6+walk/2,-19+fold*3-raised)
-			else:
-				foot=Vector2(-16+walk,-4-raised)
-				knee=Vector2(-4+fold*3+walk/2,-19+fold*13-raised)
-		elif air or act=="jump":
-			var q:=maxi(1,air)
-			var tucked:=sin(q*PI/10.0)
-			foot=Vector2(12-roundi(7*tucked),-4-roundi(tucked*9)) if near else Vector2(-15-roundi(5*tucked),-6-roundi(12*tucked))
-			knee=Vector2(13+roundi(4*tucked),-21-roundi(10*tucked)) if near else Vector2(-7+q,-18-roundi(4*tucked))
-		elif striding:
-			var u:=step_phase+(PI if near else 0.0)
-			foot=Vector2(roundi(sin(u-0.48)*17),-4-roundi(12*maxf(0.0,cos(u))))
-			knee=Vector2(roundi(5+sin(u+0.14)*11),-20-roundi(6*maxf(0.0,cos(u))))
-		elif act=="dodge":
-			knee=Vector2(-7,-10) if near else Vector2(17,-13)
-			foot.x=side*16
-		elif act=="land":
-			knee=Vector2(17 if near else -1,-18+lift/3)
-			foot.x=-12*side
-		elif hit or act=="guard":
-			foot.x=13*side
-			knee.x+=side*3+2
-		var x:=roundi(foot.x)
-		var y:=roundi(foot.y)
-		var a:=roundi(knee.x)
-		var b:=roundi(knee.y)
-		if girl:
-			rod(hip,knee,7,SD if near else HC,SK if near else SD,IVORY if near else 0)
-			rod(foot,knee,6,d[0],d[1],d[2])
-			rod(foot.lerp(knee,0.26),knee,5,SH if near else d[0],W if near else SH,IVORY if near else S)
-			p(INK,[a-5,b-3,a+1,b-6,a+5,b-3,a+4,b+3,a,b+6,a-4,b+2])
-			p(S if near else SH,[a-4,b-2,a+1,b-5,a+4,b-3,a+3,b+2,a,b+4,a-3,b+1])
-			line(GL if near else G,a-3,b-2,a+1,b-4,2)
-			line(G,a+1,b-4,a+4,b-2)
-			box(W if near else S,a+1,b-2,2,3)
-		else:
-			rod(hip,knee,9,c[0],c[2 if near else 1],c[3 if near else 2])
-			var thigh:=hip.lerp(knee,0.44)
-			var tx:=roundi(thigh.x)
-			var ty:=roundi(thigh.y)
-			box(c[1],tx-4,ty-2,4,2)
-			box(c[1],tx-1,ty,3)
-			box(c[3 if near else 2],tx,ty-3,4,2)
-			box(c[1],tx+1,ty+2,4,2)
-			line(c[0],tx-4,ty+3,tx+1,ty+4)
-			rod(foot,knee,8,c[0],c[1],c[2])
-			line(c[3 if near else 2],a-1,b+5,x,y-2,2)
-			var lower:=knee.lerp(foot,0.46)
-			box(c[0],roundi(lower.x)-3,roundi(lower.y),4,2)
-			box(c[2],roundi(lower.x)-2,roundi(lower.y)-1,3)
-			orb(INK,a+1,b,5,5)
-			orb(c[0],a+1,b,4,4)
-			box(c[2],a,b-3,4,2)
-			box(c[1],a+2,b-1,3,3)
-			box(c[3],a+2,b-3,2)
-			box(c[2],a-1,b+2,4)
-			box(c[3],a+3,b,1,2)
-			box(INK,x-5,y-4,9,5)
-			box(c[1],x-4,y-3,7,2)
-		p(INK,[x-5,y-1,x+3,y-2,x+5,y+1,x+8,y+2,x+8,y+4,x-5,y+4])
-		box(d[1] if girl else c[1],x-3,y,6,3)
-		box(d[2] if girl else c[2],x-3,y,3)
-		box(S if girl else c[3],x-2,y+1,2)
-		box(G if girl else c[2],x+2,y+1,4,2)
-		line(GL if girl else c[3],x+2,y,x+4,y+1)
-
 func blade(x:int,y:int,angle:float,length:int,small:bool=false):
 	var v:=Vector2.from_angle(angle)
 	var n:=v.orthogonal()
@@ -483,431 +328,6 @@ func blade(x:int,y:int,angle:float,length:int,small:bool=false):
 	orb(GD,roundi(tail.x),roundi(tail.y),2,2)
 	orb(GL,roundi(tail.x),roundi(tail.y),1,1)
 
-func _free_hands()->bool:
-	return act in ["vault","revive","pickup","swap"]
-
-func _palm(front:bool)->Vector2:
-	var offset:=1 if front else -1
-	if act=="vault":
-		# Countertranslate the palms over the box top while body travel advances.
-		var u:=float(f)/15.0
-		var edge:=float(vault_width)*(1.0-u)-37.0
-		var contact:=Vector2(edge+offset*6-lean,-42.0+96.0*u*(1.0-u)-lift)
-		var start:=Vector2(9 if front else 16,-39)
-		var finish:=Vector2(-16 if front else 20,-42)
-		var reach:=clampf((u-0.02)/0.18,0,1)
-		var release:=clampf((u-(0.49 if front else 0.66))/0.23,0,1)
-		contact=start.lerp(contact,reach).lerp(finish,release)
-		contact.y-=sin(PI*release)*7
-		return contact.round()
-	if act=="switch":
-		var amount:=sin(PI*f/11.0)
-		return Vector2(13-11*amount,-42+amount*3).round()
-	if act=="swap":
-		var amount:=sin(PI*f/11.0)
-		return Vector2(4+offset*11,-41-(21 if front else 7)*amount).round()
-	if act=="pickup":
-		var amount:=sin(PI*f/11.0)
-		return Vector2(7+offset*5,-43+17*amount).round()
-	return Vector2(9+offset*5,-29-roundi(cos(phase)*3))
-
-func _arm(front:bool,girl:bool):
-	var shoulder:=Vector2(-6 if front else 6,-56)
-	var hand:=_palm(front)
-	var length:=shoulder.distance_to(hand)
-	var mid:=roundf(sqrt(maxf(4.0,225.0-pow(length*0.5,2))))
-	var elbow:=shoulder.lerp(hand,0.5)-shoulder.direction_to(hand).orthogonal()*mid
-	if front and act=="swap":
-		elbow=Vector2(-8,-44)
-	if girl:
-		rod(shoulder,elbow,6,d[0],d[1],d[2])
-		rod(elbow,hand,5,SH,S,W)
-		star(roundi(elbow.x),roundi(elbow.y),GL)
-	else:
-		rod(shoulder,elbow,7,c[0],c[1],c[2])
-		rod(elbow,hand,6,c[0],c[2],c[3])
-		orb(c[0],roundi(elbow.x),roundi(elbow.y),3,3)
-		box(c[2],roundi(elbow.x)-1,roundi(elbow.y)-1,4)
-	var x:=roundi(hand.x)
-	var y:=roundi(hand.y)
-	orb(INK,x,y,4,3)
-	box(BOOT if girl else c[0],x-3,y-1,7,3)
-	line(S if girl else c[3],x-2,y-1,x+2,y-1)
-	if act=="vault":
-		box(INK,x+2,y,5,3)
-		box(SH if girl else c[2],x+2,y,4,1)
-	elif act=="swap":
-		line(INK,x+1,y,x+4,y-6,3)
-		line(S if girl else c[3],x+1,y,x+4,y-6)
-	elif front:
-		if act=="revive":
-			box(0x1d8b82,x-9,y-9,9,9)
-			box(IVORY,x-6,y-8,3,7)
-			box(IVORY,x-8,y-6,7,3)
-		elif act=="pickup" and f>=4:
-			orb(INK,x-5,y-4,5,5)
-			star(x-5,y-4,FLARE)
-
-func _hikari_shoulder():
-	p(INK,[-14,-54,-13,-60,-9,-64,-4,-64,0,-59,0,-54,-5,-52])
-	p(S,[-13,-55,-12,-60,-8,-63,-4,-63,-1,-58,-1,-55,-5,-54])
-	p(IVORY,[-12,-58,-8,-63,-4,-63,-2,-58,-6,-56])
-	line(G,-13,-55,-5,-53,2)
-	line(GL,-5,-53,-1,-55,2)
-	HeroArt.armor_detail(self,true)
-	star(-9,-58)
-
-func _side_arm():
-	if _free_hands() or act=="switch":
-		_arm(false,true)
-		return
-	var far:=Vector2(16,-42)
-	if act=="guard": far=Vector2(15,-53)
-	if run: far=Vector2(11+motion*0.67,-45+sway)
-	if kneel: far=Vector2(17,-51)
-	if hit: far.x-=8*swing
-	rod(Vector2(4,-58),Vector2(10,-46),5,d[0],d[1],d[2])
-	rod(Vector2(10,-46),far,5,SH,S,W)
-	if slot!=4 and act!="alt":
-		line(INK,roundi(far.x),roundi(far.y),roundi(far.x)-3,roundi(far.y)+13,4)
-		line(S,roundi(far.x),roundi(far.y),roundi(far.x)-3,roundi(far.y)+13,2)
-		line(G,roundi(far.x)-4,roundi(far.y)+3,roundi(far.x)+3,roundi(far.y)+4,2)
-	orb(INK,roundi(far.x),roundi(far.y),3,3)
-
-func heroine():
-	var extra:=8 if striding else 0
-	if act=="vault" or act=="dodge": extra=14
-	if act=="jump": extra=6
-	var tail:=-30+sway-extra
-	var y:=mini(sway-7 if striding else sway,8-lift)
-	if act=="vault": y=-10-roundi(8*sin(PI*f/15.0))
-	if air: y+=roundi((5-air)*1.5)
-	origin(lean,lift)
-	# Heavy silk mantle with asymmetrical tails, and loose strands behind it.
-	p(INK,[-5,-63,-18,-50,tail-5,-34+y,tail,-30+y,tail-4,-11+y,-15,-14+y,-1,-21,4,-44])
-	p(d[0],[-6,-62,-17,-49,tail-3,-35+y,tail+2,-30+y,tail-2,-13+y,-15,-15+y,0,-23,2,-44])
-	p(d[1],[-5,-61,-20,-43,tail,-35+y,-17,-40,-23,-27,tail,-15+y,-20,-20,-11,-31,-2,-40])
-	p(d[2],[-8,-58,-19,-42,tail,-35+y,-19,-45])
-	p(d[2],[-9,-46,-19,-26,tail+1,-18+y,-21,-30])
-	line(G,tail+1,-14+y,-15,-17+y)
-	line(GD,-15,-17+y,-4,-25)
-	star(tail+5,-20+y)
-	if not HeroArt.tail(self): Faces.tail(self)
-	legs(true)
-	origin(lean,lift)
-	_side_arm()
-	# Hip plates sit at the pelvis even when the torso leans.
-	origin(0,lift)
-	p(INK,[-8,-44,6,-44,13,-36,16,-29,7,-32,3,-27,-2,-31,-12,-28,-8,-35,-17,-32])
-	p(d[1],[-7,-43,6,-42,14,-31,6,-35,3,-29,-3,-33,-10,-30,-6,-38,-14,-34])
-	p(W,[-3,-41,4,-41,11,-34,5,-35,4,-31,0,-35,-6,-33])
-	p(S,[-3,-41,2,-39,0,-35,-6,-33])
-	line(GL,-6,-39,-10,-31)
-	line(G,-10,-31,-5,-34)
-	line(G,6,-40,13,-32)
-	origin(lean,lift)
-	p(INK,[-9,-60,0,-65,8,-62,12,-56,8,-50,7-lean,-44,10-lean,-39,-10-lean,-40,-7-lean,-46,-10,-54])
-	p(d[1],[-7,-60,0,-64,7,-61,10,-56,6,-50,5-lean,-45,8-lean,-41,-8-lean,-41,-5-lean,-46,-8,-54])
-	p(d[2],[-1,-59,7,-60,10,-56,6,-53,0,-54])
-	p(S,[-2,-52,7,-51,5-lean,-44,8-lean,-42,2-lean,-38,-6-lean,-44])
-	p(IVORY,[2,-51,7,-51,5-lean,-44,2-lean,-39,0-lean,-44])
-	line(G,-3,-56,0,-52,2)
-	line(GL,1,-52,9,-54)
-	line(G,-4,-50,1-lean,-39,2)
-	line(G,2-lean,-39,7-lean,-45)
-	star(1,-53)
-	line(INK,-6-lean,-42,6-lean,-45,4)
-	line(GD,-6-lean,-42,6-lean,-45,2)
-	line(G,-6-lean,-42,6-lean,-45)
-	star(0-lean,-43)
-	Faces.collar(self,true)
-	if not HeroArt.head(self,true): Faces.hikari(self)
-	origin(lean,lift)
-	if _free_hands():
-		_arm(true,true)
-		_hikari_shoulder()
-		return
-	var elbow:=Vector2(-7,-46)
-	var fist:=Vector2(5,-38)
-	var angle:=0.32+elevation*0.27
-	var short:=act=="alt" or slot==4
-	if kneel:
-		fist=Vector2(12,-47)
-		angle=-0.12+elevation*0.15
-	if act=="switch":
-		var t:=smoothstep(0.0,5.0,float(mini(f,11-f)))
-		elbow=Vector2(-7-7*t,-46+3*t)
-		fist=Vector2(5-14*t,-38+2*t)
-		angle=lerpf(0.32,-2.9,t)
-	elif act=="guard":
-		elbow=Vector2(2,-49); fist=Vector2(15,-44); angle=-1.44
-		if parrying:
-			elbow=Vector2(4,-55)
-			fist=Vector2(19,-53)
-			angle=-1.0+sway*0.09
-			for j in 4:
-				star(26+j*4,-59-j*5+sway,FLARE)
-	elif hit:
-		var q:=clampf(f/7.0,0.0,1.0)
-		if parrying:
-			elbow=Vector2(1,-46-8*swing)
-			fist=Vector2(11+12*swing,-40-15*swing)
-			angle=0.74-1.93*q
-		elif short:
-			elbow=Vector2(-2+7*swing,-52)
-			fist=Vector2(10+12*swing,-48-4*swing)
-			angle=0.2-0.3*swing
-		elif combo==2:
-			elbow=Vector2(0,-46-8*swing)
-			fist=Vector2(14+3*swing,-39-17*q)
-			angle=0.88-1.91*q
-		elif combo>=3:
-			elbow=Vector2(-3+8*swing,-48-7*swing)
-			fist=Vector2(5+17*swing,-43-11*swing)
-			angle=-1.21+1.38*swing
-		else:
-			elbow=Vector2(2,-53+5*swing); fist=Vector2(16,-53+12*q)
-			angle=-0.97+1.87*q
-		var release:=clampf((f-7)/4.0,0.0,1.0)
-		angle=lerpf(angle,0.36,release)+elevation*0.13
-		fist=fist.lerp(Vector2(6,-41),release)
-		fist.y+=elevation*1.3
-	elif run:
-		elbow=Vector2(-11+motion*0.55,-47); fist=Vector2(-2+motion*0.72,-42+sway)
-		angle=3.07+0.22*cos(phase)
-	elif act=="jump": angle=0.77
-	elif act=="dodge": angle=2.96
-	rod(Vector2(-6,-57),elbow,6,d[0],d[1],d[2])
-	_hikari_shoulder()
-	rod(elbow,fist,6,SH,S,IVORY)
-	line(W,roundi(elbow.x),roundi(elbow.y)-1,roundi(fist.x)-1,roundi(fist.y)-2,2)
-	star(roundi(elbow.x)+1,roundi(elbow.y))
-	if act=="switch" and f in [5,6]:
-		orb(INK,roundi(fist.x),roundi(fist.y),4,4)
-		orb(BOOT,roundi(fist.x),roundi(fist.y),3,3)
-		box(S,roundi(fist.x)-2,roundi(fist.y)-2,4)
-		return
-	var length:=21 if short else 39
-	if sin(angle)>0.01:
-		length=mini(length,roundi((-fist.y-lift-3)/sin(angle)))
-	blade(roundi(fist.x),roundi(fist.y),angle,length,short)
-
-func soldier():
-	legs(false)
-	origin(lean,lift)
-	p(INK,[-10,-63,-16,-60,-19,-46,-15,-40,-6,-42,0,-59])
-	p(c[1],[-10,-61,-15,-59,-17,-47,-13,-42,-8,-43,-3,-57])
-	box(c[2],-16,-55,6,7)
-	box(c[3],-16,-55,6,1)
-	box(INK,-17,-52,6,1)
-	line(INK,-13,-51,-19,-71,2)
-	line(c[2],-13,-51,-19,-70)
-	box(VOID,-16,-60,7,8)
-	box(c[0],-15,-59,5,5)
-	box(FLARE,-12,-58,2)
-	if _free_hands():
-		# The same prop follows the pack while both hands are occupied.
-		# Use the far side of the belt for the two smaller sprites.
-		if slot==0:
-			_gear_at(Vector2(-15,-51),1.97,slot)
-			line(c[0],-20,-47,-14,-44,3)
-			line(c[2],-20,-47,-14,-44)
-		else:
-			_gear_at(Vector2(-15,-38),1.85,slot)
-			line(c[0],-19,-36,-13,-34,3)
-			line(c[2],-19,-36,-13,-34)
-	p(INK,[-11,-61,3,-65,10,-60,13,-48,9-lean,-42,12-lean,-35,-12-lean,-35,-10-lean,-44])
-	p(c[1],[-9,-60,3,-63,9,-59,11,-48,7-lean,-42,10-lean,-36,-10-lean,-36,-8-lean,-44])
-	p(c[2],[-6,-60,2,-62,7,-57,8,-50,4-lean,-42,-6-lean,-41])
-	p(c[3],[-8,-59,-3,-61,0,-55,-3,-48,-6,-53])
-	box(c[0],-1,-59,7,13)
-	box(c[2],0,-57,4,3)
-	box(c[3],0,-57,4,1)
-	line(INK,-11-lean,-39,10-lean,-39,5)
-	line(c[0],-10-lean,-39,10-lean,-39,3)
-	box(c[3],-3-lean,-40,5,3)
-	box(INK,-2-lean,-39,3)
-	for i in 3:
-		var k:=i*5-4-lean
-		var y:=-49-i%2
-		box(INK,k,y,6,10)
-		box(c[2],k+1,y+1,4,8)
-		box(c[0],k+1,y+3,4,2)
-		box(c[3],k+1,y+1,4)
-		box(c[1],k+2,y+5,2,4)
-	box(INK,-14-lean,-44,9,11)
-	box(c[1],-13-lean,-43,7,9)
-	box(c[3],-12-lean,-43,5,1)
-	box(c[0],-13-lean,-40,7,2)
-	box(c[3],-10-lean,-40,1,2)
-	if not striding and act!="vault":
-		box(INK,-13,-35,9,9)
-		box(c[1],-12,-34,6,7)
-		box(c[2],-12,-34,5,2)
-		box(c[0],-12,-32,5)
-	HeroArt.armor_detail(self,false)
-	Faces.collar(self,false)
-	if not HeroArt.head(self,false): Faces.brad(self)
-	origin(lean,lift)
-	if _free_hands():
-		_arm(false,false)
-		_arm(true,false)
-		_brad_shoulder()
-		return
-	var melee:=act=="melee" or slot==2
-	var alt:=slot==1
-	var a:=float(elevation)*AIM_STEP
-	var kick:=0.0
-	if act in ["attack","alt"]:
-		kick=[1.0,0.65,0.28,0.0][mini(3,f)] if not alt else maxf(0.0,1.0-f/5.0)
-		a-=kick*(0.17 if alt else 0.075)
-	if act=="reload":
-		a=-0.55*sin(PI*f/11.0)
-	if act=="dodge": a=0.48
-	if act in ["down","hurt"]: a=0.28
-	var pivot:=Vector2(0,-50)
-	if run: pivot.y+=sway-2
-	if precision: pivot.y-=3
-	if kneel and not peek and a>0.0: a=minf(a,0.56)
-	if act=="reload": pivot+=Vector2(1,7)*sin(PI*f/11.0)
-	pivot+=Vector2(absf(sin(a))*5,0)
-	pivot-=Vector2.from_angle(a)*kick*3.5
-	var hand:Vector2=(pivot+Vector2(18 if alt else 8,5).rotated(a)).round()
-	var fore:Vector2=(pivot+Vector2(16 if alt else 25,4).rotated(a)).round()
-	if melee and act=="melee":
-		# The F gesture starts high, arcs through contact, then folds back.
-		a=[-0.8,-1.08,-1.21,-0.98,-0.63,-0.19,0.23,0.76,0.96,0.70,0.41,0.26][f]
-		hand=Vector2([4,5,8,12,16,20,21,19,16,12,9,7][f],[-45,-51,-58,-60,-58,-53,-45,-39,-36,-35,-37,-41][f])
-		if kneel: hand.y-=6
-		fore=Vector2(12-roundi(11*swing),-42-roundi(5*swing))
-	elif melee:
-		a=0.25+elevation*0.18
-		hand=Vector2(10+(motion*0.4 if run else 0),-42+sway)
-		fore=Vector2(8,-51-sway)
-	elif act=="reload":
-		var dock:Vector2=hand+Vector2(-1 if alt else 8,3).rotated(a)
-		var pouch:=Vector2(-9-lean,-40)
-		var travel:=[0.0,0.0,0.0,0.23,0.65,1.0,1.0,0.8,0.35,0.0,0.0,0.0]
-		var reach:float=travel[f]
-		fore=dock.lerp(pouch,reach)+Vector2(0,5)*sin(PI*reach)
-		if f==0 or f==11: fore=(pivot+Vector2(16 if alt else 24,4).rotated(a)).round()
-		fore=fore.round()
-	if act=="switch":
-		var amount:=smoothstep(0.0,5.0,float(mini(f,11-f)))
-		var rest:=Vector2(-8,-36) if alt or melee else Vector2(2,-40)
-		hand=hand.lerp(rest,amount).round()
-		fore=fore.lerp(Vector2(8,-39),amount).round()
-		a=lerpf(a,-0.8 if not (melee or alt) else 1.26,amount)
-	var back_elbow:Vector2=(Vector2(7,-55).lerp(fore,0.53)+Vector2(-2,7)).round()
-	rod(Vector2(7,-55),back_elbow,7,c[0],c[1],c[2])
-	rod(back_elbow,fore,6,c[0],c[1],c[2])
-	if act!="switch" or f not in [5,6]:
-		_gear_at(hand,a,2 if melee else slot,act=="reload" and f>=3 and f<=8)
-	orb(INK,roundi(fore.x),roundi(fore.y),4,3)
-	box(c[1],roundi(fore.x)-3,roundi(fore.y)-2,6,3)
-	box(c[2],roundi(fore.x)-3,roundi(fore.y)-2,4)
-	var elbow:=Vector2(-6,-42)
-	if alt or melee: elbow=Vector2(4,-49)
-	if a!=0.0:
-		elbow=(Vector2(-7,-56).lerp(hand,0.42)+Vector2(-4,7)).round()
-	if melee:
-		elbow=Vector2(-9+roundi(swing*13),roundi(hand.y*0.55-17.0))
-	rod(Vector2(-7,-56),elbow,9,c[0],c[2],c[3])
-	_brad_shoulder()
-	rod(elbow,hand,6,c[0],c[1],c[3])
-	orb(c[0],roundi(elbow.x),roundi(elbow.y),4,4)
-	box(c[2],roundi(elbow.x)-2,roundi(elbow.y)-2,4,2)
-	line(c[3],roundi(elbow.x)-3,roundi(elbow.y)-1,roundi(elbow.x),roundi(elbow.y)-3)
-	box(c[1],roundi(elbow.x)-2,roundi(elbow.y)+1,4)
-	var wrist:=hand.lerp(elbow,0.36)
-	box(VOID,roundi(wrist.x)-2,roundi(wrist.y)-3,4,7)
-	box(c[2],roundi(wrist.x)-1,roundi(wrist.y)-2,2,3)
-	box(FLARE,roundi(wrist.x)-1,roundi(wrist.y)-2,2)
-	orb(VOID,roundi(hand.x),roundi(hand.y),4,4)
-	orb(c[0],roundi(hand.x),roundi(hand.y),3,3)
-	box(c[2],roundi(hand.x)-1,roundi(hand.y)-2,4,1)
-	box(c[1],roundi(hand.x),roundi(hand.y),3)
-	if act=="reload": _pouch_hand(fore)
-
-func _brad_shoulder():
-	orb(INK,-7,-56,7,7)
-	orb(c[2],-7,-56,6,6)
-	p(c[3],[-13,-56,-11,-60,-7,-62,-3,-60,-7,-58,-6,-55])
-	box(c[1],-13,-54,9,3)
-	box(c[0],-11,-59,8,6)
-	box(0xc26852,-10,-58,6,4)
-	box(IVORY,-10,-57,6)
-	box(IVORY,-10,-55,6)
-	box(0x324367,-10,-58,3,2)
-
-func _gear_at(hand:Vector2,angle:float,which:int,detached:=false) -> void:
-	var grip:=Vector2i(dx+roundi(hand.x),dy+roundi(hand.y))
-	HeldGear.stamp(img,grip,which,angle,left_row,detached)
-
-func _glove(point:Vector2):
-	var x:=roundi(point.x)
-	var y:=roundi(point.y)
-	orb(VOID,x,y,4,3)
-	orb(0x312736,x,y,3,2)
-	box(0x594b51,x-2,y-2,4)
-	box(0x454054,x-2,y-1,5)
-	box(0x312830,x+1,y-1,1,2)
-	box(0x160f20,x+3,y-1,1,3)
-	box(0x73636a,x-1,y-2,2)
-
-func _field_gear(state:String, frame:int) -> void:
-	var elbow:=HeroArt.bradley_base(self,state)
-	var muzzle_up:=state=="jump"
-	var angle:=-0.42 if muzzle_up else 0.0
-	var wrist:=elbow+Vector2(14,-1)
-	if state=="run":
-		wrist+=Vector2(0,[0,-1,0,1][posmod(frame,12)/3])
-	if state=="crouch": wrist.y-=2
-	if slot==1: wrist+=Vector2(7,-1)
-	if slot==2:
-		wrist+=Vector2(2,1)
-		angle=0.22
-	var other:=wrist + Vector2(16,-1).rotated(angle)
-	if slot==1: other=wrist+Vector2(-4,2)
-	if slot==2: other=wrist+Vector2(1,-7)
-	rod(elbow+Vector2(12,-3),other,6,c[0],c[2],c[3])
-	_gear_at(wrist,angle,slot)
-	_glove(other)
-	# Let the forearm emerge from the original sleeve and meet the glove.
-	var cuff:=Vector2(wrist.x-7,elbow.y)
-	line(0x0b0716,roundi(cuff.x),roundi(cuff.y),roundi(wrist.x),roundi(wrist.y),8)
-	line(0x211a2a,roundi(cuff.x),roundi(cuff.y),roundi(wrist.x),roundi(wrist.y),6)
-	line(0x443842,roundi(cuff.x),roundi(cuff.y)-1,roundi(wrist.x),roundi(wrist.y)-1,3)
-	orb(0x884638,roundi(elbow.x)+1,roundi(elbow.y)+1,4,2)
-	line(0xd67b55,roundi(elbow.x),roundi(elbow.y),roundi(cuff.x)-2,roundi(cuff.y),5)
-	line(0xffb57b,roundi(elbow.x),roundi(elbow.y)-1,roundi(cuff.x)-2,roundi(cuff.y)-1,4)
-	line(0xffca91,roundi(elbow.x)-1,roundi(elbow.y)-2,roundi(cuff.x)-3,roundi(cuff.y)-2,2)
-	box(0x160f20,roundi(cuff.x)-1,roundi(cuff.y)-3,2,6)
-	box(0x594b51,roundi(cuff.x),roundi(cuff.y)-2,2,3)
-	_glove(wrist)
-
-func _pouch_hand(point:Vector2) -> void:
-	if f<2 or f>=10: return
-	var pouch_x:=-10-lean
-	var x:=roundi(point.x)
-	var y:=roundi(point.y)
-	var carries:=f in [7,8] or (f in [3,4] and not reload_empty)
-	if carries:
-		# One carried inventory token. The old one is never brought to
-		# the pouch when empty. The inserted token belongs to the new stack.
-		var lean_x:=1 if f in [3,8] else -2
-		var size:=5 if slot==0 else 4
-		rod(point+Vector2(lean_x,-size),point+Vector2(-lean_x,size),4,VOID,0x394660,0x71839e)
-		box(0xb0c4d0,x+lean_x-2,y-size,4)
-		box(0x596881,x-lean_x-1,y+size,3)
-	if f in [4,5,6,7]:
-		box(INK,pouch_x-4,-40,10,7)
-		box(c[1],pouch_x-3,-39,8,5)
-		box(c[2],pouch_x-3,-39,8,2)
-		box(c[3],pouch_x-2,-39,5)
-		box(c[0],pouch_x,-37,2,3)
-	_glove(point)
-
 const BLOOD := 0x570e33
 const RUBY := 0xad1d43
 const RED := 0xe94a44
@@ -924,7 +344,7 @@ func horn(x:int,y:int,side:int,h:int,col:int):
 
 func bat():
 	origin(lean,-22+lift+sway)
-	var wing:=roundi(13*sin(phase))
+	var wing:=(-14 if diving else roundi(13*sin(phase))-charge)
 	for s in [-1,1]:
 		p(VOID,[3*s,2,7*s,-12,19*s,-16+wing,31*s,-14+wing,42*s,-6+wing,34*s,-5+wing,27*s,5+wing,21*s,wing,15*s,9+wing,10*s,5,4*s,11])
 		p(BLOOD,[4*s,2,8*s,-11,19*s,-15+wing,30*s,-13+wing,38*s,-8+wing,31*s,-6+wing,27*s,2+wing,21*s,wing-2,15*s,6+wing,10*s,3,6*s,8])
@@ -994,6 +414,7 @@ func imp():
 	horn(-1,-34,-1,13,G)
 	var hand:=Vector2(-6-m*0.6,-9)
 	if hit: hand=Vector2(18,-17+swing*3)
+	elif charge: hand+=Vector2(-charge*2,-charge*3)
 	rod(Vector2(-5,-24),hand,6,BLOOD,RUBY,RED)
 	orb(INK,-5,-24,6,5)
 	orb(PURPLE,-5,-25,5,3)
@@ -1185,7 +606,7 @@ func demon(kind:String,sector_index:int):
 				var q:=Vector2.from_angle(phase+TAU*i/6.0)*13.0
 				orb(FLARE,x+roundi(q.x),roundi(q.y)-4,1,2)
 	else:
-		var angle:=-1.04 if not hit else -0.47+swing*0.94
+		var angle:=-1.04-charge*.145 if not hit else -0.47+swing*0.94
 		var l:=49 if titan else 30
 		var v:=Vector2.from_angle(angle)
 		var tip:=Vector2(x,y)+v*l
@@ -1375,3 +796,4 @@ func basalt_maul(x:int,y:int):
 	line(G,a-4,b+4,a+1,b+12,2)
 	line(GL,a+2,b-2,a-3,b+3)
 	box(GL,a-6,b-13,13)
+

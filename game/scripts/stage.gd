@@ -8,6 +8,9 @@ const COS := 0.9902681
 const SPAN := 1280
 const Bravo = preload("res://scripts/scenery_bravo.gd")
 
+const Ground = preload("res://scripts/battlefield.gd")
+
+var _backdrop := false
 var _zone := 0
 var _mat := StandardMaterial3D.new()
 var _light := StandardMaterial3D.new()
@@ -57,6 +60,7 @@ func setup(zone: int) -> void:
 	cam.position = Vector3(320.0,104.0 / COS,0.0) + cam.basis.z * 1300.0
 	add_child(cam)
 	cam.current = true
+	_backdrop = true
 	if _zone>=4:
 		Bravo.new().build(self,_zone)
 	else:
@@ -73,10 +77,16 @@ func setup(zone: int) -> void:
 		else:
 			_props()
 			_alpha_details()
-		_ground()
+		if zone == 0:
+			_backdrop=false
+			_base_floor()
+			_backdrop=true
 		_lighting()
 		_dust_color=[0xfff9ce,0xffdf9f,0xb3ffed,0xff754f][_zone]
 		_dust_count=[23,42,57,76][_zone]
+	_backdrop = false
+	if zone > 0:
+		Ground.new().build(self,zone)
 	_motes()
 	camera_view(0,0,_width)
 
@@ -91,9 +101,10 @@ func camera_view(left:float, top:float, width:float=768.0) -> void:
 	move_to(left)
 
 func move_to(left: float) -> void:
-	_scroll = 0.0 if _zone == 0 else left
+	_scroll = left
 	for band in _bands:
-		var offset := fposmod(_scroll * float(band.rate) + _elapsed * float(band.speed), SPAN)
+		var offset := _scroll * float(band.rate) + _elapsed * float(band.speed)
+		if band.tile: offset = fposmod(offset,SPAN)
 		var root: Node3D = band.root
 		if band.has("fps"):
 			root.visible = int(_elapsed * band.fps) % 4 == band.phase
@@ -146,7 +157,7 @@ func _motes() -> void:
 	inst.multimesh = _dust
 	add_child(inst)
 
-func _flush(rate: float, speed := 0.0, bob := 0.0, glow := false) -> void:
+func _flush(rate: float, speed := 0.0, bob := 0.0, glow := false, tile := true) -> void:
 	var arrays := []
 	arrays.resize(Mesh.ARRAY_MAX)
 	arrays[Mesh.ARRAY_VERTEX] = _points
@@ -158,14 +169,14 @@ func _flush(rate: float, speed := 0.0, bob := 0.0, glow := false) -> void:
 	_colors.clear()
 	var root := Node3D.new()
 	add_child(root)
-	var repeat := (rate != 0.0 and _zone != 0) or speed != 0.0
+	var repeat := tile and ((rate != 0.0 and _zone != 0) or speed != 0.0)
 	for i in ([-1,0,1] if repeat else [0]):
 		var inst := MeshInstance3D.new()
 		inst.mesh = mesh
 		inst.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
 		inst.position.x = i * SPAN
 		root.add_child(inst)
-	_bands.append({"root":root,"rate":rate,"speed":speed,"bob":bob})
+	_bands.append({"root":root,"rate":rate,"speed":speed,"bob":bob,"tile":tile})
 
 func _col(c: int) -> Color:
 	return Color.hex((c << 8) | 255)
@@ -174,6 +185,10 @@ func _mix(a: int,b: int,t: float) -> int:
 	return _col(a).lerp(_col(b),t).to_rgba32() >> 8
 
 func _v(x: float,y: float,z: float) -> Vector3:
+	# Fit the skyline and moving convoys above the far curb. Keep lobby,
+	# ground, foot positions, particles and camera in world coordinates.
+	if _backdrop:
+		y = 207.0 + (y - 257.0) * 0.91
 	return Vector3(x,(284.0-y+z*SIN)/COS,z)
 
 func _face(a: Vector3,b: Vector3,c: Vector3,d: Vector3,top: int,bottom := -1) -> void:
@@ -755,27 +770,27 @@ func _base() -> void:
 	_rect(350,239,23,2,0x5cdad3)
 	_rect(376,239,6,2,0xfbb267)
 	# Wardrobe rack.
-	for x in [451,508]:
+	for x in [436,492]:
 		_rect(x,193,4,63,0x4b3241)
 		_rect(x-4,252,12,4,0x272139)
 		_rect(x,190,4,4,0xffc66c)
-	_rect(448,195,67,3,0x794d4d)
+	_rect(433,195,67,3,0x794d4d)
 	for i in 3:
-		var x := 461+i*16
+		var x := 446+i*16
 		var c: int = [0x89424c,0x294980,0x275f6b][i]
 		_rect(x+2,195,2,8,0xffd778)
 		_quad(x-4,202,x+9,202,x+15,242,x-8,242,c,0x171e3e)
 		_rect(x-4,202,13,4,0xbcc7db)
 		_line(x-3,207,x-6,242,1,0xfeb95f)
 		_rect(x,209,4,4,0xffc767)
-	_crate(492,239,33,19,true)
+	_crate(474,239,29,19,true)
 	# Archive. Small brass labels, binders and ledgers.
-	_box(546,179,78,79,14,0x553944,0xce8c58,0x332335)
+	_box(506,181,51,77,14,0x553944,0xce8c58,0x332335)
 	for row in 3:
 		var y := 184+row*23
-		_rect(551,y,68,20,0x251e36)
-		var x := 552
-		while x < 613:
+		_rect(510,y,43,20,0x251e36)
+		var x := 511
+		while x < 548:
 			var w := _rng.randi_range(3,7)
 			var h := _rng.randi_range(12,19)
 			var c: int = [0xa95b47,0x376079,0x805066,0x866049,0x398180][_rng.randi_range(0,4)]
@@ -783,8 +798,33 @@ func _base() -> void:
 			_rect(x,y+23-h,w,1,0xffce75)
 			_rect(x,y+18,w,1,0xc98d64)
 			x += w+1
-		_rect(549,y+20,73,2,0xc58561)
-	_flush(0.0)
+		_rect(509,y+20,46,2,0xc58561)
+	# Transition from the archive to the concrete training wing.
+	_crate(570,218,36,40,false)
+	_crate(562,231,30,26,true)
+	_box(634,123,282,135,14,0x354653,0x8595a3,0x172234)
+	for x in range(637,920,27):
+		_rect(x,128,25,125,0x344352,0x263548)
+		_rect(x,128,1,125,0x56616a)
+		for y in [133,200,249]: _rect(x+2,y,2,2,0x172337)
+	_box(635,117,282,7,14,0x172335,0x81959a,0x263b50)
+	_rect(637,212,278,6,0xa7713a)
+	_rect(637,221,278,1,0xe5b26e)
+	_box(665,151,80,48,8,0x142133,0x8598a2,0x0e1725)
+	_rect(669,154,72,41,0xe1c8a1)
+	for i in 7: _rect(669,154+i*6,72,3,0xad4a43)
+	_rect(669,154,32,22,0x273f66)
+	for i in 5:
+		for j in 6: _rect(672+j*5+(i%2)*2,156+i*4,1,1,0xffe6ba)
+	for x in [651,754]:
+		_rect(x,126,5,130,0x172636)
+		_rect(x,126,1,130,0x6e808d)
+	_box(677,236,43,21,10,0x414b45,0x75816b,0x1b292d)
+	_crate(659,231,31,27,false)
+	_crate(709,226,39,32,false)
+	_rect(667,135,76,6,0x172233)
+	_rect(669,137,72,3,0xb4fffb)
+	_flush(1.0,0.,0.,false,false)
 
 func _lantern(x: int,y: int) -> void:
 	_rect(x-6,y,12,17,0x212538)
@@ -937,77 +977,48 @@ func _slab(x: float,y: float,w: float,h: float,c: int,b := -1,lift := 0.0) -> vo
 	var near_z := (y+h-284.0)/SIN+lift
 	_face(_v(x,y,far_z),_v(x+w,y,far_z),_v(x+w,y+h,near_z),_v(x,y+h,near_z),c,b)
 
-func _ground() -> void:
-	var dark: int = [0x25334a,0x241c34,0x191c32,0x180f24][_zone]
-	var c: int = [0x686e80,0x69404a,0x46455f,0x392336][_zone]
-	var hi: int = [0xc9b49c,0xe49761,0x8a8d98,0xa8504b][_zone]
-	var trim: int = [0xf2c475,0xe6a463,0x599b9d,0xd5663a][_zone]
-	_slab(0,257,SPAN,48,dark)
-	for row in 5:
-		var y := 257+row*9
-		var size := 32 if _zone == 1 else 64
-		var shift := 0 if _zone == 1 else (row%2)*32
-		for xx in range(0,SPAN,size):
-			var x := xx-shift
-			var color := _mix(c,hi,_rng.randf_range(0.02,0.25))
-			_slab(x,y,size-1,8.1,color,c,0.25)
-			_slab(x,y+7.0,size-2,1.0,_mix(color,hi,0.42),-1,0.5)
-			_slab(x+size-2,y,1,7,_mix(hi,color,0.51),-1,0.5)
-			for j in 3:
-				var scratch := _mix(color,dark,_rng.randf_range(0.14,0.53))
-				_slab(x+_rng.randi_range(3,size-12),y+_rng.randi_range(1,6),_rng.randi_range(2,9),1,scratch,-1,0.7)
-			if _zone == 1:
-				_slab(x+3,y+1,2,2,dark,-1,0.7)
-		if shift > 0:
-			_slab(SPAN-shift,y,shift,8.1,c,-1,0.25)
-	_slab(0,257,SPAN,5,dark,_mix(dark,c,0.55),1.0)
-	_slab(0,302,SPAN,3,hi,trim,1.0)
-	if _zone == 0 or _zone == 3:
-		var fabric := 0x264c67 if _zone == 0 else 0x7d233c
-		_slab(0,270,SPAN,25,fabric,_mix(fabric,dark,0.4),2.0)
-		for y in [270,272,292,294]:
-			_slab(0,y,SPAN,1,trim,-1,3.0)
-		for x in range(0,SPAN,32):
-			for i in range(-3,4):
-				var l := absi(i-0)*2
-				_slab(x+l,282+i,2,1,_mix(trim,fabric,0.68),-1,3.0)
-				_slab(x+12-l,282+i,2,1,_mix(trim,fabric,0.68),-1,3.0)
-	elif _zone == 1:
-		for x in range(0,SPAN,80):
-			_slab(x+3,298,52,2,trim,-1,1.5)
-	_slab(0,262,SPAN,1,trim,-1,1.5)
-	_z = 160
-	_rect(0,305,SPAN,339,dark,0x060815)
-	if _zone!=0:
-		_rect(0,332,SPAN,147,_mix(0x0d0d1b,dark,0.55),0x070b17)
-		for i in range(0,SPAN,160):
-			var ink:=_mix(c,dark,0.24)
-			_rect(i+4,354,153,43,_mix(0x070817,dark,0.4))
-			for dx in [6,151]:
-				_line(i+80,391,i+dx,339,7,ink)
-				_line(i+80,395,i+dx,343,3,dark)
-			_rect(i,388,160,6,ink)
-			_rect(i+68,354,26,91,_mix(c,dark,0.20),0x080b18)
-			_rect(i+78,359,6,23,_mix(trim,dark,0.36))
-	_rect(0,305,SPAN,3,_mix(c,dark,0.24))
-	_rect(0,308,SPAN,1,_mix(c,hi,0.35))
-	_rect(0,310,SPAN,4,_mix(0x090d22,dark,0.38))
-	for x in range(0,SPAN,64):
-		_rect(x,315,62,13,_mix(c,dark,0.6),dark)
-		_rect(x+4,316,54,1,_mix(c,dark,0.33))
-		_rect(x+28,329,62,19,_mix(c,dark,0.80),dark)
-		_rect(x,305,2,4,dark)
-		if _zone == 1:
-			for j in 4:
-				var a := x+16*j
-				_quad(a+2,315,a+9,315,a+4,324,a-3,324,0x966042,0x69404a)
-	for x in range(0,SPAN,160):
-		_rect(x+68,307,24,54,0x161629,0x0c0f1f)
-		_rect(x+70,308,20,6,c)
-		_rect(x+73,309,14,2,trim)
-		_rect(x+73,316,14,40,_mix(dark,c,0.45),0x101222)
-		_rect(x+79,317,2,11,c)
-	_flush(1.0)
+func _base_floor() -> void:
+	# The arcade meets the floor at y=207, the same horizon as the combat streets.
+	var dark:=0x19243b
+	_slab(0,207,SPAN,144,dark)
+	for row in 12:
+		var y:=208+row*12
+		var shift:=(row%2)*36
+		for xx in range(0,SPAN,72):
+			var x:=xx-shift
+			var c:=_mix(0x354760,0x626783,_rng.randf_range(.18,.58)+row*.017)
+			if x>584: c=_mix(c,0x324255,.5)
+			_slab(x,y,71,11,c,_mix(c,0x1a233b,.21),.3)
+			_slab(x,y,71,1,_mix(c,0xc7c3b1,.36),-1,.5)
+			_slab(x,y+1,1,9,_mix(c,0x8d96ac,.45),-1,.5)
+			for n in 5:
+				_slab(x+_rng.randi_range(2,57),y+_rng.randi_range(2,9),_rng.randi_range(2,11),1,_mix(c,dark,_rng.randf_range(.12,.38)),-1,.8)
+	for y in [213,332]:
+		_slab(0,y,SPAN,3,0x222c46,-1,1.)
+		_slab(0,y+1,SPAN,1,0x90795d,-1,1.2)
+	# Navy runner, embroidered edges and center diamonds.
+	_slab(0,251,606,43,0x101d35,-1,1.2)
+	_slab(0,252,604,39,0x205070,0x17354f,1.5)
+	for y in [254,288]:
+		_slab(0,y,602,1,0xc89a68,-1,1.8)
+		_slab(0,y+2,602,1,0x947356,-1,1.9)
+	for x in range(0,600,32):
+		for i in range(-5,6):
+			var l:=absi(i)*2
+			_slab(x+l,272+i,2,1,0x67707c,-1,2.)
+			_slab(x+20-l,272+i,2,1,0x67707c,-1,2.)
+	for v in [57,160,265,375,461,531]:
+		_slab(v-25,208,50,6,0x131f39,-1,2.)
+		_slab(v-21,213,42,1,0xe2be8e,-1,2.2)
+	# Expansion joint and painted line into the range wing.
+	for x in [600,608]:
+		_slab(x,209,5,130,0x212e45,-1,2.1)
+		_slab(x+1,209,1,130,0x999997,-1,2.3)
+	for x in range(628,884,24):
+		for y in [236,303]: _slab(x,y,16,2,0xd9aa67,-1,2.4)
+	_slab(0,338,SPAN,36,0x18243c,0x0e1221,2.)
+	_slab(0,339,SPAN,2,0xc9a27a,-1,2.3)
+	_flush(1.0,0.,0.,false,false)
 
 # Soft illumination is a separate additive pass. Depth testing lets the
 # columns stop the light before it reaches the front of the scene.
@@ -1045,7 +1056,7 @@ func _lighting() -> void:
 		_bloom(391,91,104,0xffebb7,0.25)
 		_shaft(389,90,-115,176,30,0xffebad,0.21)
 		_shaft(366,62,-142,177,13,0xffebad,0.18)
-		_flush(0.0,0.0,0.0,true)
+		_flush(1.0,0.0,0.0,true,false)
 	elif _zone == 1:
 		_z = -6800
 		_bloom(425,133,95,0xffaf63,0.3)

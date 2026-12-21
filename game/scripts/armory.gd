@@ -17,7 +17,7 @@ const OLIVE:=Color("c1d782")
 const AMBER:=Color("f4bd65")
 const ROSE:=Color("ff9480")
 const RARE:=Color("c8aeef")
-const ROLES:=["균형형","근거리 기동형","중거리 시야형","기본 지급","추가 용량","추가 용량","대용량","기본 지급","기동형","연계형","회복형","회피형","화면 안정형","경직형","균형형","기동·회피형","기본 지급","추가 용량","회복형","회피형","화면 안정형","보급형"]
+const ROLES:=["균형형","근거리 기동형","중거리 시야형","기본 지급","추가 용량","추가 용량","대용량","기본 지급","기동형","반동 완화","저소음","섬광 감소","반동 완화","조준 보조","균형형","기동·회피형","기본 지급","추가 용량","저소음","","반동 완화","조준 보조"]
 var item:=0
 var socket:=0
 var preview:=0
@@ -83,7 +83,9 @@ func _install(g,id:int) -> void:
 	if id>=0 and id not in g.p.owned:
 		g._message("원정에서 회수하세요." if EQ.rare(id) else "먼저 구매해 주세요.")
 		return
-	if EQ.mods(g.p,item)[socket]==id: return
+	if EQ.mods(g.p,item)[socket]==id:
+		preview=id
+		return
 	if g.save.equip(item,socket,id):
 		preview=id
 		g._message(EQ.title(id)+" 장착 완료" if id>=0 else "장착 해제 완료")
@@ -141,7 +143,7 @@ func action(g,id:String) -> void:
 			elif item<2: _select_socket(g,socket)
 		"shop_pick":
 			if arg==ICE: support=true
-			elif arg>=0 and arg<EQ.NAMES.size():
+			elif arg in EQ.CATALOG:
 				_select_item(g,EQ.weapon(arg))
 				socket=EQ.socket_of(arg)
 				preview=arg
@@ -164,9 +166,9 @@ func _header(g) -> void:
 	g._txt(58,43,"보급관 상점" if g.screen=="shop" else "장비 로드아웃",30,WHITE,true)
 	g._txt(59,79,"02   /   QUARTERMASTER" if g.screen=="shop" else "01   /   ARMORY",13,OLIVE,true)
 	g._txt(356,51,"부품 수집",15,MUTED)
-	g._txt(435,48,"%02d   /   22"%g.p.owned.size(),18,OLIVE,true)
+	g._txt(435,48,"%02d   /   %02d"%[g.p.owned.size(),EQ.CATALOG.size()],18,OLIVE,true)
 	g._rect(356,80,192,3,EDGE)
-	g._rect(356,80,192.0*g.p.owned.size()/22.0,3,OLIVE)
+	g._rect(356,80,192.0*g.p.owned.size()/float(EQ.CATALOG.size()),3,OLIVE)
 	g._txt(618,57,"작전 자금",15,MUTED)
 	g._txt(715,51,"%d C"%g.p.money,24,AMBER,true,124,2)
 	_button(g,865,47,190,43,"장비대" if g.screen=="shop" else "보급관 상점","arm/loadout" if g.screen=="shop" else "arm/shop",OLIVE)
@@ -190,7 +192,7 @@ func _left(g) -> void:
 		var on:bool=item==slot and not support
 		g._slab(area,MID if hot or on else PANEL,AMBER if hot else (OLIVE if on else EDGE),6)
 		g._rect(65,y+6,120,60,INK)
-		Kit.panel(g,slot,Vector2(125,y+36))
+		Kit.panel(g,slot,Vector2(125,y+36),false,EQ.mods(g.p,slot))
 		g._txt(194,y+15,g.SLOT[slot],14,OLIVE if on else MUTED)
 		g._txt(194,y+36,g.GEAR[slot],18,WHITE,true,126)
 	if g.pick==1:
@@ -200,7 +202,10 @@ func _left(g) -> void:
 
 func _display(g) -> void:
 	g._txt(356,126,g.GEAR[item],25,WHITE,true,310)
-	g._txt(657,134,g.SLOT[item],15,MUTED,false,135,2)
+	var visual:=EQ.mods(g.p,item).duplicate()
+	var changed:bool=item<2 and preview!=visual[socket]
+	if item<2: visual[socket]=preview
+	g._txt(600,134,"장착 미리보기" if changed else g.SLOT[item],15,AMBER if changed else MUTED,false,192,2)
 	g._rect(356,166,436,161,INK)
 	for i in range(364,792,16): g._rect(i,166,1,161,Color("1c2826"))
 	for i in range(174,327,16): g._rect(356,i,436,1,Color("1c2826"))
@@ -208,10 +213,11 @@ func _display(g) -> void:
 		for y in [174,319]:
 			g._rect(x if x==364 else x-10,y,11,2,OLIVE)
 			g._rect(x,y if y==174 else y-10,2,11,OLIVE)
-	Kit.panel(g,item,Vector2(574,246),true)
+	Kit.panel(g,item,Vector2(574,246),true,visual)
 	var power:="30 – 47" if item==4 else str(roundi(EQ.POWER[item]))
 	var info:="피해  %s     /     공격 간격  %s초"%[power,str(EQ.DELAY[item])]
-	if item<2: info+="    /    %d발    /    전환  0.8초"%EQ.capacity(g.p,item)
+	if item==1: info="피해  "+power+"    /    좌클릭 단발"
+	if item<2: info+="    /    %d발    /    전환  0.8초"%EQ.mag_size(visual[1])
 	g._txt(357,338,info,16,MUTED,false,434)
 	for i in EQ.OPTIONS[item].size():
 		var id:int=EQ.mods(g.p,item)[i]
@@ -222,9 +228,13 @@ func _display(g) -> void:
 		g._slab(r,MID if hot or on else PANEL,AMBER if hot else (OLIVE if on else EDGE),5)
 		if on: g._rect(357,y+6,3,24,OLIVE)
 		g._txt(370,y+9,"0%d   /   "%(i+1)+EQ.GROUPS[EQ.GROUP_LAYOUT[item][i]],15,OLIVE if on else MUTED)
-		g._txt(538,y+8,EQ.title(id),17,WHITE if id>=0 else MUTED,true,219,2)
+		if on and changed: id=preview
+		Kit.Mods.badge(g,id,Rect2(495,y+5,52,26))
+		g._txt(550,y+8,EQ.title(id),17,AMBER if on and changed else (WHITE if id>=0 else MUTED),true,207,2)
 		g._txt(769,y+8,">",17,OLIVE if on else MUTED,true)
-	if item==1: g._txt(358,539,"부품 선택은 이 장비에만 적용됩니다.",15,MUTED)
+	if item==1:
+		var mark:String={15:"Holosun",17:"9mm 15발",20:"Micro 9mm QUAD V Threaded"}.get(preview,"")
+		g._txt(358,539,"P226    /    "+mark if not mark.is_empty() else "부품 선택은 이 장비에만 적용됩니다.",15,MUTED)
 	if item>=2: _fixed(g)
 
 func _fixed(g) -> void:
@@ -262,9 +272,12 @@ func _options(g) -> void:
 		var status:="장착 중" if installed else ("해제" if id<0 else ("보유" if owned else ("원정 전용" if EQ.rare(id) else "100 C")))
 		g._slab(r,MID if hot or on else PANEL,AMBER if hot else (OLIVE if on else EDGE),5)
 		if on: g._rect(821,y+5,3,35,OLIVE)
-		g._txt(835,y+6,EQ.title(id),17,WHITE,true,210)
-		g._txt(835,y+26,EQ.description(id),13,MUTED,false,301)
-		if id>=0: g._txt(1020,y+7,ROLES[id],13,OLIVE,false,109,2)
+		g._rect(831,y+4,51,37,INK)
+		if id>=0: Kit.Mods.badge(g,id,Rect2(834,y+6,45,33))
+		else: g._txt(831,y+10,"—",18,MUTED,true,51,1)
+		g._txt(891,y+6,EQ.title(id),16,WHITE,true,177)
+		g._txt(891,y+26,EQ.description(id),13,MUTED,false,320)
+		if id>=0: g._txt(1050,y+7,ROLES[id],12,OLIVE,false,82,2)
 		g._txt(1134,y+7,status,14,MINT if installed else (MUTED if owned else (RARE if EQ.rare(id) else AMBER)),true,73,2)
 
 func _comparison(g) -> void:
@@ -286,13 +299,13 @@ func _comparison(g) -> void:
 	if rows.is_empty():
 		g._txt(825,435,"기본 상태",19,WHITE,true,390,1)
 		g._txt(825,473,"비교할 부품을 선택하세요.",15,MUTED,false,390,1)
-	var step:=mini(26,160/maxi(1,rows.size()))
+	var step:=mini(26,170/maxi(1,rows.size()))
 	for n in rows.size():
 		var y:int=405+n*step
 		var row:Array=rows[n]
 		var up:bool=row[2]>row[1]
 		var same:bool=row[1]==row[2]
-		var beneficial:bool=not up if row[0]=="shake" else up
+		var beneficial:bool=not up if row[0] in ["shake","rise"] else up
 		var tone:=WHITE if same else (MINT if beneficial else ROSE)
 		var is_cap:bool=row[0]=="cap"
 		var a_text:=str(row[1])+"발" if is_cap else EQ.signed(row[1])
@@ -342,6 +355,7 @@ func _footer(g) -> void:
 	if not owned and EQ.rare(preview): hint="현장 보급지에서 획득 후 귀환하면 영구 보유합니다."
 	elif socket==1: hint="선택한 용량의 탄창을 다음 출격 때 지급합니다."
 	elif same: hint="다른 부품을 선택하면 변경 후 능력치를 확인할 수 있습니다."
+	if EQ.HINTS.has(preview) and (owned or not EQ.rare(preview)): hint=EQ.HINTS[preview]
 	g._txt(636,600,hint,15,MUTED,false,583,2)
 	_button(g,638,629,150,37,reset_label,"arm/reset",MUTED if current==base else WHITE,false,16)
 	var can_buy:=not owned and not EQ.rare(preview)

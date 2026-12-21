@@ -38,9 +38,10 @@ func test():
 		h.empty=0
 		h.mode=1
 		var prefix="rifle_" if slot==0 else "pistol_"
-		h.ammo[slot]=3
-		for event in ["shoot","shoot2","shoot3","empty","reload"]:
+		h.ammo[slot]=6
+		for event in ["shoot","shoot2","shoot3","quiet","quiet2","quiet3","empty","reload"]:
 			var key=prefix+event
+			if event=="quiet": battle.profile.sockets[slot][3-slot]=10 if slot==0 else 18
 			var stream=sound.sounds[key]
 			var prior=sound.round_index
 			var k=sound.index

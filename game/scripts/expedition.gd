@@ -62,7 +62,7 @@ static func config(p:Dictionary) -> Dictionary:
 	return cfg
 
 static func can_use(p:Dictionary,id:int) -> bool:
-	return id==-1 or id in p.owned or id in p.run.bag or id in p.run.safe
+	return id==-1 or (id in Gear.CATALOG and (id in p.owned or id in p.run.bag or id in p.run.safe))
 
 # Overrides remain attached to this expedition. Magazine blueprints grant
 # the base loadout option on return. Physical magazines use their own pocket.
@@ -101,7 +101,7 @@ static func station_item(r:Dictionary,i:int) -> int:
 	# One optics opportunity per sector and four shuffled non-default parts.
 	# The channel never depends on order of arrival or on combat RNG.
 	var gen:=rng(r,317)
-	var pool:=range(Gear.NAMES.size())
+	var pool:=Gear.CATALOG.duplicate()
 	for id in Gear.STARTER: pool.erase(id)
 	var first:int=[1,2,15][gen.randi_range(0,2)]
 	if i==0: return first
@@ -182,7 +182,7 @@ static func settle(p:Dictionary,won:bool,early:bool,kills:int,elapsed:float) -> 
 	var recovered=[]
 	var extra=0
 	for item in loot:
-		if item in p.owned: extra+=price(r,item)
+		if item not in Gear.CATALOG or item in p.owned: extra+=price(r,item)
 		else:
 			p.owned.append(item)
 			recovered.append(item)

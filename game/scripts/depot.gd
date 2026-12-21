@@ -1,12 +1,13 @@
 extends RefCounted
 ## A beacon behind the walkable lane, without any cover collision.
-static func draw(b)->void:
+static func draw(b,only:int=-1)->void:
 	var states:Array=b.profile.run.get("stations",[])
 	for i in b.depots.size():
+		if only>=0 and only!=i: continue
 		var site:float=b.depots[i]
 		if not b._visible(site,-100): continue
 		var x:=roundf(site-b.view.x)
-		var y:=roundf(b.GROUND-b.view.y)
+		var y:=roundf(b.GROUND+b.depot_depth(i)-b.view.y)
 		var near:bool=b.station==i
 		var visited:bool=b.awarded.has("station_%d"%i)
 		var spent:bool=i<states.size() and states[i] is Array and states[i].is_empty()

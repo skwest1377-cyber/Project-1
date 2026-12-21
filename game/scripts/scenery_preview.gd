@@ -126,7 +126,7 @@ func _run()->void:
 		_label(subtitle,x+747-_measure(subtitle,17),y+374,17,DIM)
 	view.free()
 	if render:
-		_label("PACIFIC RIFT     /     0.4.0",36,3056,16,DIM)
+		_label("PACIFIC RIFT     /     0.6.0",36,3056,16,DIM)
 		_label("3D 배경 미리보기",1460,3056,16,DIM)
 		_check(sheet.save_png(args[0])==OK,"cannot write atlas")
 	print("SCENERY CHECK  errors = ",errors)

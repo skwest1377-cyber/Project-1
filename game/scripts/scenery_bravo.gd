@@ -64,7 +64,6 @@ func build(stage,sector:int) -> void:
 		13: _washington()
 		14: _new_york()
 	Traffic.new().build(s,z,p)
-	_ground()
 
 func mixc(a:int,b:int,t:float)->int: return s._mix(a,b,t)
 func rr(a:int,b:int)->int: return rng.randi_range(a,b)
@@ -1121,71 +1120,3 @@ func _new_york()->void:
 		bloom(x+21,223,50,0xff5128,0.42,1.3)
 		bloom(x+89,149,19,0xff3425,0.35)
 	flush(0.68,0,1.5,true)
-
-func _ground()->void:
-	var road:int=[0x524059,0x292744,0x96513c,0x68717a,0x735646,0x333b52,0x46414b,0x634753,0x374762,0x4e3548,0x41243b][z-4]
-	var seam:=mixc(road,ink,0.73)
-	var edge:=mixc(lit,sun,0.32)
-	var wet:=z in [5,9,10,12,14]
-	var dirt:=z==6 or z==8
-	var line_color:=mixc(edge,road,0.47)
-	s._slab(0,257,W,49,seam)
-	for x in range(0,W,64):
-		var tone:=mixc(road,mid,rng.randf_range(0.04,0.21))
-		s._slab(x,257,63.4,47,tone,mixc(road,ink,0.17),0.34)
-		s._slab(x,257,64,3,ink,road,0.58)
-		s._slab(x,260,63,2,line_color,-1,0.6)
-		s._slab(x,300,63,4,edge,road,0.76)
-		for j in 19:
-			var col:=mixc(road,ink,rng.randf_range(0.23,0.52))
-			if j%3==0: col=mixc(edge,road,0.65)
-			s._slab(x+rr(1,49),rr(263,298),rr(2,15),1,col,-1,0.94)
-		if wet:
-			var u:=x+rr(4,19)
-			var hue:=accent if rr(0,1)==0 else sun
-			for i in 10:
-				var intensity:=rng.randf_range(0.06,0.41)
-				s._slab(u+rr(0,15),rr(262,298),rr(4,31),1,mixc(road,hue,intensity),-1,1.2)
-		if dirt:
-			for j in 8:
-				var u:=x+rr(0,54)
-				var v:=rr(265,298)
-				s._slab(u,v,rr(2,7),2,seam,-1,1.3)
-				s._slab(u,v,rr(2,5),1,line_color,-1,1.4)
-		elif z in [7,13]:
-			for j in [271,283,295]:
-				s._slab(x,j,64,1,mixc(ink,road,0.58),-1,1.25)
-		elif x%128==0:
-			s._slab(x+12,294,80,2,line_color,-1,1.3)
-	if not dirt:
-		s._slab(0,266,W,1.5,mixc(edge,road,0.4),-1,1.5)
-	s._z=165
-	rect(0,303,W,493,seam,0x050913)
-	rect(0,306,W,4,road)
-	rect(0,310,W,2,ink)
-	for x in range(0,W,64):
-		rect(x+1,313,62,12,mixc(road,ink,0.53),seam)
-		rect(x+1,313,62,1,line_color)
-		for u in [7,54]: rect(x+u,316,3,3,seam)
-		if z in [4,7,9,10,14]:
-			for i in range(8,55,14):
-				q(x+i,315,x+i+7,315,x+i+2,323,x+i-5,323,mixc(lit,ink,0.40))
-	s._z=190
-	rect(0,326,W,250,ink,0x060b16)
-	for x in range(0,W,128):
-		if dirt:
-			for i in 8:
-				var u:=x+rr(0,110)
-				q(u,326,u+31,326,u+20,rr(336,373),u-4,353,mixc(road,ink,0.37),ink)
-		else:
-			rect(x+2,331,123,47,0x080e1c,ink)
-			for j in range(2,124,8):
-				rect(x+j,332,2,46,mixc(ink,road,0.43),ink)
-			line(x+3,379,x+125,332,8,mixc(ink,road,0.25))
-			line(x+1,333,x+125,379,8,mixc(ink,road,0.25))
-			rect(x+5,323,16,74,seam,ink)
-			rect(x+6,323,14,2,line_color)
-			rect(x+8,326,10,3,mixc(edge,ink,0.37))
-			rect(x+10,334,6,34,ink)
-			rect(x,379,128,4,mixc(ink,road,0.32))
-	flush(1.0)
