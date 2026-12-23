@@ -1,8 +1,45 @@
 extends RefCounted
-## Only parked objects occupy actual world space. The run seed chooses one of
-## every four Bravo props as a vehicle, and also determines its paint.
-static func width(sector:int,key:int,index:int) -> float:
-	return 62.0 if sector>=4 and (index + absi(hash([key,sector,421]))) % 4 == 0 else 40.0
+## Seeded model candidates are selected before placing any world geometry.
+const Fleet=preload("res://scripts/ground_fleet.gd")
+const Vehicles=preload("res://scripts/vehicle_art.gd")
+
+static func vehicle_id(sector:int,seed_id:int)->String:
+	# Preserve the police, SWAT and military shares, even on an old save.
+	return Fleet.cover_id(sector,int(seed_id/5)) if seed_id%5 in [2,3] else ""
+
+static func model(sector:int,key:int,index:int)->String:
+	if sector<4 or (index+absi(hash([key,sector,421])))%4!=0: return ""
+	var seed_id:=absi(hash([key,index,sector]))
+	var id:=vehicle_id(sector,seed_id)
+	if not id.is_empty(): return id
+	# Maintain the existing law enforcement / SWAT / military distribution.
+	if seed_id%5==4: return Fleet.ROAD[8]
+	return Fleet.ROAD[4+int(seed_id/5)%4]
+
+static func facing(sector:int,key:int,index:int)->int:
+	return 1 if absi(hash([sector,index,key,371]))%2==0 else -1
+
+static func vehicle_size(id:String,face:int)->Vector2:
+	return Vehicles.region(id,face).size
+
+static func vehicle_region(id:String,face:int)->Rect2:
+	return Vehicles.region(id,face)
+
+static func vehicle_pivot(id:String,face:int)->Vector2:
+	return Vehicles.pivot(id,face)
+
+static func vehicle_texture(id:String)->Texture2D:
+	return Vehicles.texture(id)
+
+static func solid_rect(id:String,face:int)->Rect2:
+	return Vehicles.solid_rect(id,face)
+
+static func is_vehicle(box:Rect2)->bool:
+	return box.size.x>=100.0
+
+static func width(sector:int,key:int,index:int)->float:
+	var id:=model(sector,key,index)
+	return 40.0 if id.is_empty() else vehicle_size(id,facing(sector,key,index)).x
 
 const INK:=Color("102034")
 const BRASS:=Color("f8bd64")
@@ -10,16 +47,16 @@ const ICE:=Color("9cbdc2")
 const BED:=Color("293846")
 const FEET:=Color("070e1d99")
 
-static func draw(b:Node2D,box:Rect2,view:Vector2,key:int,index:int) -> void:
+static func draw(b:Node2D,box:Rect2,view:Vector2,key:int,index:int)->void:
+	if is_vehicle(box):
+		Vehicles.draw(b,box,view,model(b.sector,key,index),facing(b.sector,key,index),index)
+		return
 	var p:Vector2=(box.position-view).round()
 	var h:=int(box.size.y)
-	var seed_id:=absi(hash([key,index,b.sector]))
 	var variant:=(index+absi(hash([key,b.sector])))%5
 	b._rect(p.x-4,p.y+h-2,box.size.x+10,6,FEET)
 	b._rect(p.x-1,p.y+h-1,box.size.x+4,3,Color("060c17af"))
-	if box.size.x>50:
-		_front(b,p.x,p.y,h,seed_id%5)
-	elif b.sector==2 or b.sector==3:
+	if b.sector==2 or b.sector==3:
 		_masonry(b,p.x,p.y,h,b.sector==3,variant)
 	else:
 		match variant:
@@ -116,61 +153,3 @@ static func _masonry(b,x:int,y:int,h:int,violet:bool,pattern:int)->void:
 		for j in 6:
 			b._rect(x+5+(j*13)%21,y+h-3-(j*7)%6,8,7,base.darkened(.2))
 			b._rect(x+5+(j*13)%21,y+h-3-(j*7)%6,8,2,high)
-
-# Cars in the cover lane face the viewer. The full width is vaultable.
-static func _front(b,x:int,y:int,h:int,variant:int)->void:
-	var police:=variant<2
-	var paint:Color=[Color("c3c8c2"),Color("4c566b"),Color("888560"),Color("aa8c62"),Color("5d7070")][variant]
-	var shade:=paint.darkened(.38)
-	var gleam:=paint.lightened(.25)
-	var glass:=Color("1b3446")
-	var beam:=Color("426575")
-	b._rect(x+10,y+1,42,17,INK)
-	b._rect(x+8,y+7,46,17,INK)
-	b._rect(x+6,y+13,50,14,INK)
-	b._rect(x+2,y+16,58,h-19,INK)
-	b._rect(x+11,y+2,40,3,paint)
-	b._rect(x+12,y+2,38,1,gleam)
-	b._rect(x+12,y+5,38,10,glass)
-	for i in 8:
-		b._rect(x+19-i,y+5+i,6,1,beam)
-		b._rect(x+24-i,y+6+i,2,1,Color("315162"))
-		b._rect(x+44-i,y+5+i,2,1,beam)
-	b._rect(x+11,y+14,40,1,BED)
-	b._rect(x+13,y+14,12,1,INK)
-	b._rect(x+33,y+14,11,1,INK)
-	if police or variant==4:
-		b._rect(x+18,y,26,3,INK)
-		b._rect(x+19,y,11,2,Color("e34f4e"))
-		b._rect(x+32,y,11,2,Color("408fe3"))
-		b._rect(x+23,y,4,1,Color("ffcd9e"))
-		b._rect(x+35,y,4,1,ICE)
-	else:
-		b._rect(x+29,y+5,3,10,INK)
-		for a in [12,26,40]: b._rect(x+a,y,8,2,BED)
-	for i in [0,1]:
-		var a:int=x+2+51*i
-		b._rect(a,y+10,7,6,INK)
-		b._rect(a+1,y+11,5,2,shade)
-		b._rect(a+1,y+10,5,1,gleam)
-		b._rect(x+4+43*i,y+27,11,h-26,INK)
-		for j in 4: b._rect(x+5+43*i,y+28+j*3,7,1,BED)
-	b._rect(x+4,y+17,54,10,paint)
-	b._rect(x+8,y+15,46,2,shade)
-	b._rect(x+6,y+17,50,1,gleam)
-	b._rect(x+10,y+18,42,2,shade)
-	b._rect(x+17,y+20,28,8,INK)
-	for j in 3: b._rect(x+18,y+21+j*2,26,1,shade)
-	b._rect(x+28,y+22,6,3,gleam)
-	for a in [5,46]:
-		b._rect(x+a,y+20,11,6,BED)
-		b._rect(x+a+1,y+21,9,3,ICE)
-		b._rect(x+a+1,y+21,8,1,Color("ffefc5"))
-		b._rect(x+a+3,y+25,6,1,BRASS)
-	b._rect(x+2,y+28,58,5,shade)
-	b._rect(x+2,y+28,58,1,gleam)
-	b._rect(x+13,y+31,36,4,BED)
-	for a in [15,44]: b._rect(x+a,y+26,3,9,INK)
-	b._rect(x+26,y+30,10,4,ICE)
-	b._rect(x+27,y+32,8,1,BED)
-

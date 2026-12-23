@@ -103,10 +103,12 @@ func _run()->void:
 				var active:=0
 				var accent_bands:=0
 				for band in world._bands:
-					if not band.has("fps"): continue
+					if band.has("moving_car") or not band.has("fps"): continue
 					accent_bands+=1
 					if band.root.visible: active+=1
-				_check(accent_bands==12 and active==3,"traffic animation layer mismatch in sector %d"%zone)
+				# Rotor and parked lights. Moving wheels have their own clock.
+				_check(world.road!=null and world.road.pool.size()>=7,"missing vehicle pool")
+				_check(accent_bands==8 and active==2,"traffic animation layer mismatch in sector %d"%zone)
 				world._process(0.25)
 			world._elapsed=0.4
 			world.move_to(0.0)
@@ -126,7 +128,7 @@ func _run()->void:
 		_label(subtitle,x+747-_measure(subtitle,17),y+374,17,DIM)
 	view.free()
 	if render:
-		_label("PACIFIC RIFT     /     0.6.0",36,3056,16,DIM)
+		_label("PACIFIC RIFT     /     0.9.0",36,3056,16,DIM)
 		_label("3D 배경 미리보기",1460,3056,16,DIM)
 		_check(sheet.save_png(args[0])==OK,"cannot write atlas")
 	print("SCENERY CHECK  errors = ",errors)
@@ -174,7 +176,10 @@ func _render(world,cam:Camera3D)->void:
 			var arrays:=mesh.surface_get_arrays(0)
 			var vs:PackedVector3Array=arrays[Mesh.ARRAY_VERTEX]
 			var colors:PackedColorArray=arrays[Mesh.ARRAY_COLOR]
-			var glow:bool=mesh.surface_get_material(0)==world._light
+			var material:StandardMaterial3D=mesh.surface_get_material(0)
+			var glow:bool=material==world._light
+			var art:Image=material.albedo_texture.get_image() if material.albedo_texture else null
+			var uv:PackedVector2Array=arrays[Mesh.ARRAY_TEX_UV] if art else PackedVector2Array()
 			for i in range(0,vs.size(),3):
 				var a:=vs[i]+off
 				var b:=vs[i+1]+off
@@ -201,6 +206,11 @@ func _render(world,cam:Camera3D)->void:
 						var d:=a.z+(b.z-a.z)*w1+(c.z-a.z)*w2
 						if d<=depth[x+WIDTH*y]: continue
 						var paint:=color+db*w1+dc*w2
+						if art:
+							var at:Vector2=(uv[i]*(1-w1-w2)+uv[i+1]*w1+uv[i+2]*w2)*Vector2(art.get_size())
+							var texel:=art.get_pixelv(Vector2i(at))
+							if texel.a<.5: continue
+							paint*=texel
 						if glow:
 							paint=image.get_pixel(x,y)+paint*paint.a
 						else: depth[x+WIDTH*y]=d

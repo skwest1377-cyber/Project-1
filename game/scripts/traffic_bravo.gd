@@ -3,16 +3,35 @@ extends RefCounted
 ## parallax band; just the small animated accents alternate visibility.
 ## These are background meshes only, independent of decisions in the fight.
 const AIR := ["AH-64", "UH-60", "Police helicopter", "F-22", "F-35", "F-15", "F-16", "F/A-18", "A-10"]
-const ROAD := ["M1A2", "M1128", "MRAP", "JLTV", "Mondeo Police", "Explorer Police Interceptor", "Tahoe", "Durango", "SWAT"]
-const LAMPS := [Vector2(100,-18), Vector2(84,-20), Vector2(85,-20), Vector2(71,-20),
-	Vector2(74,-15), Vector2(75,-15), Vector2(76,-15), Vector2(75,-15), Vector2(82,-20)]
+const Fleet=preload("res://scripts/ground_fleet.gd")
+const ROAD := Fleet.ROAD
+const LAMPS := {4:Vector2(74,-15),5:Vector2(75,-15),6:Vector2(76,-15),7:Vector2(75,-15),8:Vector2(82,-20)}
 const SEA := ["Gerald R. Ford", "Arleigh Burke", "Aegis cruiser", "Transport", "Frigate"]
 # Each row selects a low aircraft, a high aircraft, a convoy and parked vehicles.
-const CAST := [
-	[2,7,5,4,8], [1,4,7,5,6], [0,8,3,2,1], [1,6,2,0,3],
-	[0,5,1,3,2], [2,3,6,8,4], [1,8,3,6,5], [2,6,4,7,8],
-	[1,7,7,5,4], [0,3,0,1,8], [2,4,8,0,6]
-]
+const CAST := Fleet.CAST
+const POLICE_LENGTHS := [84,85,86,85,91]
+const POLICE_SPEED := 180.0
+const WHEELED_SPEED := 150.0
+const TRACKED_SPEED := 124.0
+const TRUCK_SPEED := 104.0
+# Unlike the skyline, road traffic has no repeating tiles. A seeded queue
+# reuses the same vehicle art and gives the road a real break after each pass.
+const REST_MIN:=6.5
+const REST_MAX:=13.5
+const EXIT_X:=928.
+const ENTRY_X:=-36.
+var traffic_rng:=RandomNumberGenerator.new()
+var pool:={}
+var column:Array=[]
+var last_pass:=[]
+var next_at:=0.
+var last_clock:=0.
+var last_scroll:=0.
+var front_x:=ENTRY_X
+var cruise:=0.
+var pass_count:=0
+var last_exit:=-1.
+var armor:Array=[]
 var st
 var zone:int
 var sky:int
@@ -260,6 +279,138 @@ func _ship(type:int)->void:
 			r(18,-28,10,1,shadow)
 		r(n-21,-13,7,3,panel)
 		for j in 5: r(n-28+j*4,-7,2,1,glint)
+
+static func speed_for(t:int)->float:
+	if not Fleet.military(t): return POLICE_SPEED
+	if ROAD[t] in ["m977a4","m939","m923a2"]: return TRUCK_SPEED
+	if ROAD[t] in Fleet.TRACKED: return TRACKED_SPEED
+	return WHEELED_SPEED
+
+func _moving_layer(t:int,phase:=-1,glow:=false)->Dictionary:
+	st._flush(0.,0.,0.,glow,false)
+	var band:Dictionary=st._bands.back()
+	band.moving_car=t
+	band.phase=phase
+	band.root.visible=false
+	return band
+
+# Meshes, light spills, shadows and wheel frames share a single position.
+# No mesh generation, scene allocation or map RNG use when a column arrives.
+func _prepare_car(t:int)->void:
+	if pool.has(t): return
+	var anchor:=0.
+	var length:=0.
+	if Fleet.military(t):
+		var sample:=Fleet.stamp(t,1,true,0.,240.)
+		anchor=-sample.pos.x
+		length=sample.frame[2]
+	else:
+		length=roundf(POLICE_LENGTHS[t-4]*.68)
+	_place(anchor,240,.68,1)
+	_vehicle(t,.76)
+	var base:=_moving_layer(t)
+	Fleet.submit(st,armor,base.root)
+	var layers:=[base]
+	for i in 4:
+		_motion(t,i,true)
+		layers.append(_moving_layer(t,i))
+	_lights(t)
+	layers.append(_moving_layer(t,-1,true))
+	pool[t]={"length":length,"layers":layers}
+
+func _roster(cast:Array)->Array:
+	# Keep the sector's signature models while allowing support vehicles
+	# from the same operation to join the column.
+	var roster:=cast.slice(2)
+	var support:=[4,5,7,8,14,3,1] if zone in [4,5,9,11,12,14] else [6,8,14,2,3,12,15]
+	for t in support:
+		if not roster.has(t): roster.append(t)
+	return roster
+
+func _reset_road()->void:
+	for car in pool.values():
+		for layer in car.layers: layer.root.visible=false
+	traffic_rng.seed=hash([zone,st.road_seed,9086])
+	pass_count=0
+	column.clear()
+	last_pass=[]
+	next_at=traffic_rng.randf_range(.65,2.5)
+	last_exit=-1.
+	last_clock=0.
+	last_scroll=0.
+
+func _dispatch()->void:
+	# Begin with one local unit and at least one vehicle of a different
+	# class. Shuffle the order separately so the escort is not always first.
+	var cast:Array=CAST[zone-4]
+	var local:int=cast[traffic_rng.randi_range(2,4)]
+	var candidates:=pool.keys()
+	candidates.erase(local)
+	var others:=candidates.filter(func(t): return speed_for(t)!=speed_for(local))
+	var escort:int=others[traffic_rng.randi_range(0,others.size()-1)]
+	candidates.erase(escort)
+	var selected:=[local,escort]
+	var count:=traffic_rng.randi_range(3,5)
+	while selected.size()<count:
+		selected.append(candidates.pop_at(traffic_rng.randi_range(0,candidates.size()-1)))
+	for i in range(selected.size()-1,0,-1):
+		var j:=traffic_rng.randi_range(0,i)
+		var item:int=selected[i]
+		selected[i]=selected[j]
+		selected[j]=item
+	if not last_pass.is_empty() and selected.front()==last_pass.front(): selected.reverse()
+	last_pass=selected
+	var lane:=traffic_rng.randi_range(-3,4)
+	var tail:=0.
+	var total:=0.
+	var slowest:=POLICE_SPEED
+	for t in selected:
+		var pace:=speed_for(t)
+		total+=pace
+		slowest=minf(slowest,pace)
+		var span:float=pool[t].length
+		tail+=span
+		column.append({"type":t,"x":ENTRY_X-tail,"offset":tail,
+			"lane":lane+traffic_rng.randi_range(-3,3),"phase":traffic_rng.randf_range(0.,TAU),
+			"speed":pace,"width":span})
+		tail+=traffic_rng.randf_range(32.,65.)+(24. if traffic_rng.randf()<.18 else 0.)
+	# Mixed groups convoy at a sustainable pace, allowing a little relative
+	# motion within the gaps without faster followers clipping slower trucks.
+	cruise=lerpf(slowest,total/count,.55)*traffic_rng.randf_range(.95,1.04)
+	front_x=ENTRY_X
+	pass_count+=1
+
+func update_road(now:float,scroll:float)->void:
+	if now<last_clock: _reset_road()
+	var dt:=maxf(0.,now-last_clock)
+	var pan:=clampf((scroll-last_scroll)*.22,-dt*44.,dt*44.)
+	if dt>0.:
+		last_clock=now
+		last_scroll=scroll
+	if column.is_empty():
+		if now<next_at: return
+		_dispatch()
+		dt=now-next_at
+		pan=0.
+	front_x+=cruise*dt-pan
+	var age:=now-next_at
+	for unit in column:
+		var flex:=sin(age*.73+float(unit.phase))
+		var pacing:float=clampf((unit.speed-cruise)*.11,-5.,5.)*minf(age,1.)
+		unit.x=front_x-unit.offset+4.*flex+pacing
+		var y:=int(unit.lane)+roundi(sin(age*.39+float(unit.phase))*1.4)
+		var position:=Vector2(roundf(unit.x),-roundf(y*Fleet.Y_SCALE)/st.COS)
+		var phase:=int(age*float(unit.speed)/15.+float(unit.phase))%4
+		for band in pool[unit.type].layers:
+			var node:Node3D=band.root
+			node.visible=unit.x<EXIT_X and (band.phase<0 or band.phase==phase)
+			node.position.x=position.x
+			node.position.y=position.y
+	if column.back().x>=EXIT_X:
+		last_exit=now
+		column.clear()
+		next_at=now+traffic_rng.randf_range(REST_MIN,REST_MAX)
+
 func _convoy(cast:Array)->void:
 	st._z=-2220.0
 	var asphalt:=_mix(ink,mid,.42)
@@ -275,26 +426,15 @@ func _convoy(cast:Array)->void:
 	_flush(.89)
 	# Distant moving lane; parked props nearer the camera never slide past it.
 	st._z=-2090.0
-	var face:=1 if zone%3!=0 else -1
-	var speed:float=-face*(32+(zone%4)*7)
-	for i in 2:
-		_place(142+i*596,240,.68,face)
-		_vehicle(cast[3] if i else cast[2],.76)
-	_flush(.79,speed)
-	for frame in 4:
-		for i in 2:
-			_place(142+i*596,240,.68,face)
-			_motion(cast[3] if i else cast[2],frame,true)
-		_flush(.79,speed,0,frame,8)
-	for i in 2:
-		_place(142+i*596,240,.68,face)
-		_lights(cast[3] if i else cast[2])
-	st._flush(.79,speed,0.0,true)
+	for t in _roster(cast): _prepare_car(t)
+	_reset_road()
+	st.road=self
 	st._z=-1370.0
 	for i in 2:
 		_place(420+i*634,255,.97,1 if i==0 else -1)
 		_vehicle(cast[i+3],1)
 	_flush(.934)
+	Fleet.submit(st,armor,st._bands.back().root)
 	for frame in 4:
 		for i in 2:
 			_place(420+i*634,255,.97,1 if i==0 else -1)
@@ -308,24 +448,25 @@ func _convoy(cast:Array)->void:
 # Keep the soft spill and the point light on the same parallax/speed as
 # each set of headlights. Road glare is strongest on the wet night maps.
 func _lights(t:int)->void:
+	if Fleet.military(t):
+		var item:=Fleet.stamp(t,dx,k<.8,ox,oy)
+		var light:Vector2=item.lamp
+		st._bloom(light.x,light.y,10*k,0xffd398,.27,.64)
+		st._bloom(light.x+dx*13*k,oy-2,20*k,0xffd398,.14,.14)
+		return
 	var lamp:Vector2=LAMPS[t]
 	var front:=ox+dx*lamp.x*k
 	var hue:=_mix(sun,0xffe8cd,0.81)
 	var power:=0.44 if zone in [5,8,9,12,14] else 0.29
 	st._bloom(front,oy+lamp.y*k,12*k,hue,power,0.72)
 	st._bloom(front+dx*15*k,oy-3*k,26*k,hue,power*0.54,0.14)
-	if t>=4:
-		var x:=ox+dx*(32 if t==8 else 24)*k
-		var y:=oy+(-29 if t==4 else (-46 if t==8 else -35))*k
-		st._bloom(x,y,16*k,0xff3f44,0.32,0.87)
-		st._bloom(x+dx*12*k,y,16*k,0x32acff,0.32,0.87)
+	var x:=ox+dx*(32 if t==8 else 24)*k
+	var y:=oy+(-29 if t==4 else (-46 if t==8 else -35))*k
+	st._bloom(x,y,16*k,0xff3f44,0.32,0.87)
+	st._bloom(x+dx*12*k,y,16*k,0x32acff,0.32,0.87)
 
 func _axles(t:int)->Array:
 	match t:
-		0: return [16,29,42,55,68,81,94]
-		1: return [14,35,62,83]
-		2: return [16,79]
-		3: return [14,66]
 		8: return [17,74]
 		_: return [16,68]
 
@@ -340,8 +481,15 @@ func _wheel(x:int,radius:int,rubber:int,hub:int,rim:int)->void:
 	r(x-2,-radius-2,4,4,rubber)
 
 func _vehicle(t:int,strength:float)->void:
-	var length:int=[109,97,94,80,84,85,86,85,91][t]
-	var base:int=[0x988160,0x777554,0xb6935f,0x887e5a,0x2d455d,0x3e5066,0x7d8d91,0x43515b,0x384755][t]
+	if Fleet.military(t):
+		var item:=Fleet.stamp(t,dx,k<.8,ox,oy)
+		armor.append(item)
+		var shadow:=_mix(ink,0x080f1d,.36*strength)
+		st._rect(item.left-4,oy-1,item.right-item.left+8,2,shadow)
+		st._rect(item.left,oy,item.right-item.left,2,shadow)
+		return
+	var length:int=POLICE_LENGTHS[t-4]
+	var base:int=[0x2d455d,0x3e5066,0x7d8d91,0x43515b,0x384755][t-4]
 	var dark:=_mix(ink,0x080f1d,.36*strength)
 	var tint:=_mix(ink,base,.82*strength)
 	var shade:=_mix(dark,tint,.53)
@@ -352,47 +500,8 @@ func _vehicle(t:int,strength:float)->void:
 	var lamp:=_mix(sun,lit,.51)
 	r(3,-2,length-6,3,dark)
 	r(-4,-1,length+13,1,dark)
-	if t==0:
-		r(10,-18,91,17,dark)
-		q(1,-20,111,-19,100,-8,13,-8,dark)
-		q(2,-22,91,-24,108,-17,1,-15,shade)
-		q(20,-25,35,-34,69,-34,88,-23,tint)
-		r(7,-34,48,10,shade)
-		r(5,-33,42,2,line)
-		r(36,-38,10,5,shade)
-		r(35,-38,12,1,line)
-		r(51,-39,10,5,shade)
-		r(74,-31,66,3,shade)
-		r(86,-31,43,1,line)
-		r(134,-32,9,4,shade)
-		r(7,-26,81,3,shade)
-		r(1,-23,95,2,line)
-		for i in 7:
-			r(5+i*14,-20,13,8,tint)
-			r(5+i*14,-14,13,2,shade)
-			r(7+i*14,-19,1,1,line)
-		for i in [9,19,29]:
-			r(i,-30,8,4,tint)
-		r(55,-30,8,3,line)
-		r(59,-30,2,3,shade)
-		r(100,-19,4,2,lamp)
-	elif t==1:
-		q(1,-28,71,-29,98,-18,90,-7,shade)
-		q(0,-28,81,-28,92,-17,3,-12,tint)
-		r(2,-29,76,2,line)
-		r(8,-34,42,6,shade)
-		q(25,-34,32,-41,53,-41,68,-31,tint)
-		r(31,-41,22,1,line)
-		r(60,-38,48,3,shade)
-		r(34,-46,11,6,shade)
-		r(41,-41,3,2,dark)
-		for i in 7:
-			r(6+i*11,-25,9,7,shade)
-			r(7+i*11,-24,8,6,tint)
-			r(8+i*11,-24,2,1,line)
-		r(84,-22,6,2,lamp)
-	elif t in [2,3,8]:
-		var roof:int=[-42,-34,-42][[2,3,8].find(t)]
+	if t==8:
+		var roof:=-42
 		var cab:int=length-31
 		r(4,-20,length-9,12,dark)
 		r(2,roof,cab-2,-roof-18,tint)
@@ -419,10 +528,9 @@ func _vehicle(t:int,strength:float)->void:
 		r(1,-17,4,2,0xa45349)
 		r(10,roof-3,14,3,shade)
 		r(7,roof-8,1,10,dark)
-		if t==8:
-			r(31,roof-4,17,3,dark)
-			r(3,-24,52,3,shade)
-			_mark(31,-23,chrome,true)
+		r(31,roof-4,17,3,dark)
+		r(3,-24,52,3,shade)
+		_mark(31,-23,chrome,true)
 	else:
 		var sedan:=t==4
 		var roof:int=-26 if sedan else -32
@@ -457,10 +565,9 @@ func _vehicle(t:int,strength:float)->void:
 			r(4,roof,7,2,line)
 			r(7,-16,14,2,0xad6553)
 	for axle in _axles(t):
-		var radius:=6 if t==0 else (10 if t in [1,2,8] else 8)
-		if t!=0:
-			r(axle-radius,-radius*2-1,radius*2,4,dark)
-			r(axle-radius+1,-radius*2-2,radius*2-2,2,line)
+		var radius:=10 if t==8 else 8
+		r(axle-radius,-radius*2-1,radius*2,4,dark)
+		r(axle-radius+1,-radius*2-2,radius*2-2,2,line)
 		_wheel(axle,radius,dark,shade,line)
 
 func _mark(x:int,y:int,c:int,swat:bool)->void:
@@ -471,12 +578,15 @@ func _mark(x:int,y:int,c:int,swat:bool)->void:
 		x+=4
 
 func _motion(t:int,frame:int,moving:bool)->void:
+	if Fleet.military(t):
+		Fleet.accent(st,Fleet.stamp(t,dx,moving,ox,oy),frame,_mix(lit,ink,.55))
+		return
 	var y:int=int(LAMPS[t].y)
 	var x:int=int(LAMPS[t].x)
 	r(x,y,3,1,_mix(sun,0xffebca,.38))
 	if moving:
 		for axle in _axles(t):
-			var radius:=6 if t==0 else (10 if t in [1,2,8] else 8)
+			var radius:=10 if t==8 else 8
 			var u:int=[1,3,0,-3][frame]
 			var v:int=[-3,-2,3,-2][frame]
 			r(axle+u,-radius+v,2,1,_mix(lit,mid,.61))
@@ -485,18 +595,17 @@ func _motion(t:int,frame:int,moving:bool)->void:
 				r(-6-i*3-frame,-2-i%3*frame,4+i,1,_mix(lit,ink,.66))
 		else:
 			r(x+9,y+4,9,1,_mix(lit,ink,.6))
-	if t>=4:
-		var ly:=-29 if t==4 else (-46 if t==8 else -35)
-		var lx:=32 if t==8 else 24
-		var red:=0xf87865 if frame==0 else 0x904344
-		var blue:=0x57c8ff if frame==2 else 0x36608d
-		r(lx,ly,7,2,red)
-		r(lx+8,ly,7,2,blue)
-		if frame==0 or frame==2:
-			var a:=lx+2+frame*4
-			r(a,ly,3,1,0xffe9d0)
-			r(a-3,ly-1,8,1,_mix(mid,red if frame==0 else blue,.58))
-			r(a+1,ly-3,1,4,red if frame==0 else blue)
-			if zone in [5,9,12,14]:
-				r(lx-3,0,18,1,_mix(ink,red if frame==0 else blue,.39))
-				r(lx+3,2,9,1,_mix(ink,red if frame==0 else blue,.24))
+	var ly:=-29 if t==4 else (-46 if t==8 else -35)
+	var lx:=32 if t==8 else 24
+	var red:=0xf87865 if frame==0 else 0x904344
+	var blue:=0x57c8ff if frame==2 else 0x36608d
+	r(lx,ly,7,2,red)
+	r(lx+8,ly,7,2,blue)
+	if frame==0 or frame==2:
+		var a:=lx+2+frame*4
+		r(a,ly,3,1,0xffe9d0)
+		r(a-3,ly-1,8,1,_mix(mid,red if frame==0 else blue,.58))
+		r(a+1,ly-3,1,4,red if frame==0 else blue)
+		if zone in [5,9,12,14]:
+			r(lx-3,0,18,1,_mix(ink,red if frame==0 else blue,.39))
+			r(lx+3,2,9,1,_mix(ink,red if frame==0 else blue,.24))

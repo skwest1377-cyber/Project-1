@@ -76,6 +76,10 @@ func _nameplate(b,h:Dictionary,pos:Vector2,lead:bool)->void:
 	for j in [-13,0,13]: b._rect(x+j,y+13,1,3,Color(NAVY,0.74))
 	if h.get("defend",0.0)>0:
 		b._rect(x-26,y+18,roundi(52*h.defend/6.0),1,GOLD)
+	if lead and h.hp>0 and b.field.is_vehicle(h.cover):
+		var side:bool=b.field.along(h.cover,h.x)
+		var label:String="측면" if side else b.field.end_label(h.cover,h.x)
+		b._caption(x-45,y-4,label+" 엄폐",CYAN,10,90)
 
 func _rounds(b,h:Dictionary)->void:
 	var slot:int=h.stance
@@ -106,7 +110,8 @@ func _hint(b,key:int,icon:String,label:String,time:float=1.85)->void:
 
 func _context(b,h:Dictionary,ally:Dictionary)->void:
 	var order:=2 if ally.get("defend",0.0)>0 else 1 if ally.anchor>=0 else 0
-	var key:="vault" if h.get("cover",-1)>=0 and h.crouch else ""
+	var key:="vault" if h.crouch and b.field.can_vault(h.get("cover",-1)) else ""
+	if hint_icon=="vault" and key=="": hint_until=-1.0
 	if h.id==0 and h.stance<2 and h.ammo[h.stance]==0 and h.reload_time<=0:
 		key="reload"
 	if h.id==1 and h.riposte>0: key="riposte"
@@ -128,7 +133,14 @@ func _context(b,h:Dictionary,ally:Dictionary)->void:
 			"riposte": _hint(b,0,"lmb","반격",0.65)
 	last_active=b.active
 	last_order=order
-	if b.seconds>hint_until: return
+
+func _draw_hint(b,h:Dictionary)->void:
+	if b.seconds>hint_until:
+		if b.field.is_vehicle(h.cover) and not b.field.along(h.cover,h.x):
+			b._caption(15,339,Keys.label(b.profile,KEY_W)+" / "+Keys.label(b.profile,KEY_S)+"  차량 우회",GOLD,12,170,HORIZONTAL_ALIGNMENT_LEFT)
+		elif not h.crouch and h.y>=b.GROUND and h.hp>0 and h.dash<=0 and b.field.beside(h.x,h.depth)>=0:
+			b._caption(15,339,Keys.label(b.profile,KEY_CTRL)+"  측면 엄폐",GOLD,12,146,HORIZONTAL_ALIGNMENT_LEFT)
+		return
 	var remaining:=clampf((hint_until-b.seconds)*5.0,0,1)
 	var tint:=Color(CYAN,remaining)
 	var legend:=Keys.label(b.profile,hint_key) if hint_key else ""
@@ -154,6 +166,7 @@ func tray(b)->void:
 		b._caption(509,339,"MK3" if active.id==0 else ["롱소드","브로드 단검"][active.stance],GOLD,12,115)
 	if not b.autoplay and b.profile.get("tips",true):
 		_context(b,active,b.actors[1-b.active])
+		_draw_hint(b,active)
 	else:
 		hint_until=-1.0
 		last_active=-1

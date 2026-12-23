@@ -29,7 +29,12 @@ var _weather := "dust"
 var _dust_color := 0xffeab2
 var _dust_count := 40
 
-func setup(zone: int) -> void:
+var road
+var road_seed:=0
+
+func setup(zone: int, ticket:=0) -> void:
+	road=null
+	road_seed=ticket
 	for child in get_children():
 		child.free()
 	_bands.clear()
@@ -102,9 +107,11 @@ func camera_view(left:float, top:float, width:float=768.0) -> void:
 
 func move_to(left: float) -> void:
 	_scroll = left
+	if road!=null: road.update_road(_elapsed,_scroll)
 	for band in _bands:
-		var offset := _scroll * float(band.rate) + _elapsed * float(band.speed)
-		if band.tile: offset = fposmod(offset,SPAN)
+		if band.has("moving_car"): continue
+		var offset := _scroll * float(band.rate) + _elapsed * float(band.speed) + float(band.bias)
+		if band.tile: offset = fposmod(offset,band.span)
 		var root: Node3D = band.root
 		if band.has("fps"):
 			root.visible = int(_elapsed * band.fps) % 4 == band.phase
@@ -157,7 +164,9 @@ func _motes() -> void:
 	inst.multimesh = _dust
 	add_child(inst)
 
-func _flush(rate: float, speed := 0.0, bob := 0.0, glow := false, tile := true) -> void:
+# Convoys use different tile lengths for a shared repeat time. Every child,
+# including wheels, lamps and the cloned sprite quads, keeps the same pitch.
+func _flush(rate: float, speed := 0.0, bob := 0.0, glow := false, tile := true, span:float=SPAN, bias:=0.0) -> void:
 	var arrays := []
 	arrays.resize(Mesh.ARRAY_MAX)
 	arrays[Mesh.ARRAY_VERTEX] = _points
@@ -174,9 +183,9 @@ func _flush(rate: float, speed := 0.0, bob := 0.0, glow := false, tile := true) 
 		var inst := MeshInstance3D.new()
 		inst.mesh = mesh
 		inst.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
-		inst.position.x = i * SPAN
+		inst.position.x = i * span
 		root.add_child(inst)
-	_bands.append({"root":root,"rate":rate,"speed":speed,"bob":bob,"tile":tile})
+	_bands.append({"root":root,"rate":rate,"speed":speed,"bob":bob,"tile":tile,"span":span,"bias":bias})
 
 func _col(c: int) -> Color:
 	return Color.hex((c << 8) | 255)

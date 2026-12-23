@@ -58,6 +58,45 @@ func advance(b,n:=7800)->void:
 						break
 				g._act("run/card/"+str(choice))
 
+# Optional pre-patch snapshot. Read only the dedicated test copy and divert
+# any writes back to the verification slot. Never touch the campaign slot.
+func legacy_ground_run()->void:
+	var fixture=g.Save.new()
+	fixture.path=folder+"previous090.json"
+	fixture.read()
+	if not fixture.valid or fixture.data.run.get("snapshot",{}).is_empty():
+		check(false,"missing legacy expedition fixture")
+		return
+	var old:Dictionary=fixture.data.run.duplicate(true)
+	var at:float=old.snapshot.seconds
+	fixture.path=g.save.path
+	g.save=fixture
+	g.p=fixture.data
+	g._act("continue")
+	var b=simulate()
+	check(b.sector==old.sector and g.p.run.id==old.id,"legacy run identity")
+	check(b.enemies.size()==old.snapshot.enemies.size() and absf(b.seconds-at)<.001,"legacy enemies and time")
+	for i in 2:
+		# A walk-through save can contain feet INSIDE a car. Check the
+		# minimal displacement independently of the runtime resolver.
+		var prior:=Vector2(old.snapshot.team[i].x,old.snapshot.team[i].depth)
+		var now:=Vector2(b.actors[i].x,b.actors[i].depth)
+		var required:=0.
+		for key in b.field._vehicles:
+			var area:Rect2=b.field.footprint(key)
+			check(not area.grow(-.001).has_point(now),"legacy feet inside vehicle")
+			if not area.has_point(prior): continue
+			required=minf(prior.x-area.position.x,area.end.x-prior.x)
+			if area.position.y>=b.FAR: required=minf(required,prior.y-area.position.y)
+			if area.end.y<=b.NEAR: required=minf(required,area.end.y-prior.y)
+		check(absf(prior.distance_to(now)-required)<.001,"legacy minimum relocation")
+		check(b.actors[i].hp==old.snapshot.team[i].hp,"legacy team HP")
+		print("LEGACY FEET ",i," ",prior," -> ",now," clearance=",required)
+	advance(b,4)
+	check(b.seconds>at,"legacy battle can advance")
+	print("RESUME FIXTURE sector=",b.sector," time=",at," -> ",b.seconds)
+	await snap("legacy_ground")
+
 func run(game) -> void:
 	g=game
 	draw_frames=DisplayServer.get_name()!="headless"
@@ -301,6 +340,8 @@ func run(game) -> void:
 	await snap("records")
 	check(g.p.cleared==14 and g.p.best.min()>0,"all 14")
 	check(g.snd.counts.get("rifle_shoot",0)>0 and g.snd.counts.get("rifle_reload",0)>0,"sound events")
+	if OS.get_cmdline_user_args().has("--resume-fixture"):
+		await legacy_ground_run()
 	var report={"failures":errors,"captures":samples,"sectors_kills_seconds":history,"events":g.snd.counts}
 	var out=FileAccess.open(folder+"report.log",FileAccess.WRITE)
 	out.store_line(JSON.stringify(report))

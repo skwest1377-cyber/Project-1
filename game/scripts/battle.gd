@@ -253,6 +253,14 @@ func _restore(data:Dictionary) -> void:
 					for k in ["slot","id","capacity","remaining"]: mag[k]=int(mag[k])
 		if not save.has("depth") and h.cover>=0 and h.cover<field.boxes.size(): h.depth=field.row(h.cover)
 		h.depth=clampf(float(h.depth),FAR,NEAR)
+		# Parking changed within 0.9.0. A stored prop index is not a location.
+		# Preserve clear feet, and eject legacy overlaps to the nearest edge.
+		if sector>=4:
+			h.cover=-1
+			if h.vault>0 and field.through_car(_foot(h)-Vector2(0,4),Vector2(h.vault_end,GROUND+h.depth-4),h.depth,h.depth):
+				h.vault=0.
+				h.y=GROUND
+			if h.vault<=0: field.contact(h,h.x,0,0.0,true)
 		if not save.has("dash_x"): h.dash_x=float(h.dash_dir)
 		h.melee={}
 		h.guard=false
@@ -279,6 +287,7 @@ func _restore(data:Dictionary) -> void:
 			e[key]=int(e[key])
 		e.depth=clampf(float(e.get("depth",0)),FAR,NEAR)
 		e.lock_z=float(e.get("lock_z",e.depth))
+		if e.kind not in ["bat","mirror"]: field.move_actor(e,Vector2(e.x,e.depth))
 		enemies.append(e)
 	for shot in data.shots:
 		_bolt(Vector2(shot[0],shot[1]),Vector2(shot[2],shot[3]),int(shot[4]),shot[5],float(shot[7]) if shot.size()>7 else 0.0,float(shot[8]) if shot.size()>8 else 0.0)
@@ -743,6 +752,7 @@ func _spawn_group(group:String,side:=1,site:=-1.0)->void:
 			"spawn":0.0,"seen":kind=="mirror","grace":0.52,"cd":0.24,"wind":0.0,"stun":0.0,
 			"hurt":0.0,"attack":0.0,"pattern":0,"target":x,"seq":0,"kb":0.0,
 			"stride":rolls.randf_range(0.91,1.09),"vault":0.0})
+		if kind not in ["bat","mirror"]: field.move_actor(enemies.back(),Vector2(x,z))
 
 func _center(e: Dictionary) -> Vector2:
 	return _at(e)-Vector2(0,HEIGHT[e.kind])
@@ -972,7 +982,7 @@ func _brain(h:Dictionary, player:bool, intent:Dictionary,dt:float) -> void:
 				intent.fire=""
 		else:
 			var from:=_at(h)-Vector2(0,50)
-			var obstruction:=field.barrier(from,intent.aim)
+			var obstruction:=field.barrier(from,intent.aim,h.depth,target.depth)
 			if obstruction==Vector2.INF:
 				# Use the same steady aim as a player on a long boss engagement.
 				# Drop the sight to evade the next windup or when reloading.
@@ -1083,14 +1093,28 @@ func _brain(h:Dictionary, player:bool, intent:Dictionary,dt:float) -> void:
 		destination=other.x
 		intent.dodge=false
 		intent.jump=false
-	intent.depth=signf(plane-h.depth) if absf(plane-h.depth)>3 else 0.0
 	destination=clampf(destination,24,formation_limit()-24)
+	var goal:=Vector2(destination,plane)
+	if not target.is_empty() and not hold and field.through_car(_origin(h),_center(target),h.depth,target.depth):
+		# Close even when both combatants have similar X on opposing flanks.
+		goal=Vector2(target.x,target.depth)
+		intent.fire=""
+	var waypoint:=field.detour(Vector2(h.x,h.depth),goal)
+	var routing:=not waypoint.is_equal_approx(goal)
+	if routing:
+		intent.crouch=false
+		intent.jump=false
+	plane=waypoint.y
+	destination=waypoint.x
+	intent.depth=signf(plane-h.depth) if absf(plane-h.depth)>3 else 0.0
 	intent.dir=int(signf(destination-h.x)) if absf(destination-h.x)>4 else 0
 	if not player and not hold:
-		wing.steer(self,h,intent,Vector2(destination,plane),not target.is_empty(),dt)
+		if routing: wing.traveling=true
+		wing.steer(self,h,intent,waypoint,routing or not target.is_empty(),dt)
 	# The foreground lane remains open. A companion only vaults when exiting assigned cover.
 	if h.cover>=0 and h.crouch and not hold and absf(destination-h.x)>145 and field.separates(h.x,destination,h.depth):
-		intent.jump=true
+		intent.jump=field.can_vault(h.cover)
+		if not intent.jump: intent.crouch=false
 		intent.dodge=false
 
 func _vault(h:Dictionary,dt:float) -> void:
@@ -1124,6 +1148,8 @@ func _hero(h: Dictionary, player: bool, dt: float, cursor: Vector2) -> void:
 		intent.fire=""
 		intent.guard=false
 	var direction:int=intent.dir
+	if intent.jump and field.blocks_jump(h,intent.crouch,direction):
+		intent.jump=false
 	var axis:Vector2=intent.get("axis",Vector2(direction,intent.depth).limit_length())
 	var aim:Vector2=intent.aim
 	var fire:String=intent.fire
@@ -1190,31 +1216,10 @@ func _hero(h: Dictionary, player: bool, dt: float, cursor: Vector2) -> void:
 	var speed:=velocity.x
 	var old_z:float=h.depth
 	h.depth=clampf(h.depth+velocity.y*SIDE_SCALE*dt,FAR,NEAR)
-	h.vdepth=(h.depth-old_z)/dt
 	var old_x:float=h.x
 	h.x=clampf(h.x+speed*dt,24,LENGTH-24)
-	if h.crouch:
-		if h.cover>=0 and absf(h.depth-field.row(h.cover))>15: h.cover=-1
-		if h.cover<0:
-			var candidate:=field.engage(h.x,direction,h.depth)
-			if candidate>=0:
-				# Keep walking up to the actual side of the object. Do not pull
-				# a moving player the remainder of the interaction radius.
-				var reach:=field.boxes[candidate].size.x*.5+field.RADIUS
-				var distance:=absf(h.x-field.boxes[candidate].get_center().x)
-				if not human or distance<=reach+10:
-					h.cover=candidate
-		if h.cover>=0:
-			var center:float=field.boxes[h.cover].get_center().x
-			if direction!=0 and direction*(old_x-center)>0:
-				h.cover=-1
-			else:
-				var stop:=field.edge(h.cover,h.x,h.face)
-				if human and absf(h.x-center)>absf(stop-center):
-					if direction==0: h.x=move_toward(h.x,stop,200.0*dt)
-				else: h.x=stop
-	else:
-		h.cover=-1
+	field.contact(h,old_x,direction,dt,human,old_z)
+	h.vdepth=(h.depth-old_z)/dt
 	h.vx=(h.x-old_x)/dt
 	if not player and intent.has("axis"): h.gait_key=wing.gait(h)
 	else: h.erase("gait_key")
@@ -1354,6 +1359,7 @@ func _contact(h:Dictionary,dt:float)->void:
 		var blade:Vector2=Vector2.from_angle(theta)*m.radius
 		if Geometry2D.get_closest_point_to_segment(delta,Vector2.ZERO,blade).distance_to(delta)>size: continue
 		var contact:=_center(e)
+		if field.through_car(center,contact,h.depth,e.depth): continue
 		m.ids[e.id]=true
 		_strike(h,e,m.hit,m.tint)
 		stats.melee+=1
@@ -1392,12 +1398,28 @@ func _ray_hit(origin:Vector2,ray:Vector2,e:Dictionary,limit:float)->float:
 	var radius:=sqrt(pow(ray.y*ext.x,2)+pow(ray.x*ext.y,2))
 	return t if absf(ray.cross(delta))<=radius else INF
 
-func _laser_end(origin:Vector2,ray:Vector2)->Vector2:
-	var barrier:=field.barrier(origin,origin+ray*960.)
-	var reach:=960. if barrier==Vector2.INF else origin.distance_to(barrier)
+# Keep the pointer ray unchanged. A screen-space hit on a different depth
+# must also have an unobstructed path to that depth, including across a car.
+func _trace_shot(h:Dictionary,origin:Vector2,ray:Vector2)->Dictionary:
+	var wall:=field.shot_barrier(h,origin,origin+ray*960.)
+	var stop:=960. if wall==Vector2.INF else origin.distance_to(wall)
+	var contacts:=[]
 	for e in enemies:
-		var t:=_ray_hit(origin,ray,e,reach)
-		if t!=INF: reach=maxf(0.,t)
+		var t:=_ray_hit(origin,ray,e,stop)
+		if t==INF: continue
+		var intercept:=Vector2.INF
+		if not field._vehicles.is_empty() and absf(e.get("depth",h.depth)-h.depth)>.001:
+			intercept=field.barrier(origin,origin+ray*t,h.depth,e.depth,true)
+		if intercept!=Vector2.INF:
+			wall=intercept
+			stop=origin.distance_to(wall)
+		else: contacts.append([t,e])
+	return {"stop":stop,"point":wall,"contacts":contacts}
+
+func _laser_end(origin:Vector2,ray:Vector2,shooter:Dictionary={})->Vector2:
+	var path:=_trace_shot(actors[active] if shooter.is_empty() else shooter,origin,ray)
+	var reach:float=path.stop
+	for c in path.contacts: reach=minf(reach,maxf(0.,c[0]))
 	return origin+ray*reach
 
 func _shot(h:Dictionary,aim:Vector2,slot:int,hit:int)->void:
@@ -1405,19 +1427,17 @@ func _shot(h:Dictionary,aim:Vector2,slot:int,hit:int)->void:
 	var ray:=origin.direction_to(aim)
 	if ray.is_zero_approx(): ray=Vector2(h.face,0)
 	h.aim=ray
-	var point:=field.barrier(origin,origin+ray*960.0)
-	var stop:=960.0 if point==Vector2.INF else origin.distance_to(point)
+	var path:=_trace_shot(h,origin,ray)
+	var stop:float=path.stop
+	var point:Vector2=path.point
 	var first:={}
 	var tint:=GOLD if slot==0 else CYAN
-	for e in enemies:
-		var t:=_ray_hit(origin,ray,e,stop)
-		if t==INF: continue
-
-		if slot==1:
-			_strike(h,e,hit,tint)
+	for c in path.contacts:
+		if c[0]>stop: continue
+		if slot==1: _strike(h,c[1],hit,tint)
 		else:
-			first=e
-			stop=t
+			first=c[1]
+			stop=c[0]
 	if not first.is_empty(): _strike(h,first,hit,tint)
 	var angle:=atan2(ray.y,absf(ray.x))
 	var socket:=Actors.HeroArt.Held.firing_tip(slot,h.crouch,snappedf(angle,Actors.AIM_STEP),Equipment.mods(profile,slot),true,roundi(h.visual_peek*6),1.)
@@ -1600,8 +1620,14 @@ func _enemy(e: Dictionary, dt: float) -> void:
 	if not e.seen and not _visible(e.x):
 		# Initial approach only. After entry, camera motion cannot reset an action.
 		e.face=1 if e.x<lead.x else -1
-		e.x+=e.face*dt*maxf(183.0,absf(e.x-lead.x)*0.52)
-		if e.kind=="bat": e.y=GROUND-89+sin(seconds*3+e.id)*17
+		var travel:=dt*maxf(183.0,absf(e.x-lead.x)*0.52)
+		if e.kind=="bat":
+			e.y=GROUND-89+sin(seconds*3+e.id)*17
+			e.x+=e.face*travel
+		else:
+			var p:=Vector2(e.x,e.depth)
+			var corner:=field.detour(p,Vector2(lead.x,e.depth))
+			field.move_actor(e,p.move_toward(corner,travel))
 		_animate(e,"run",dt)
 		return
 	e.seen=true
@@ -1631,7 +1657,9 @@ func _enemy(e: Dictionary, dt: float) -> void:
 	e.stun -= dt
 	e.attack -= dt
 	e.cd -= dt
-	e.x = clampf(e.x+e.kb*dt,10,LENGTH-10)
+	var pushed:=clampf(e.x+e.kb*dt,10,LENGTH-10)
+	if e.kind=="bat": e.x=pushed
+	elif pushed!=e.x: field.move_actor(e,Vector2(pushed,e.depth))
 	e.kb = move_toward(e.kb,0,980*dt)
 	if e.stun>0:
 		_animate(e,"hurt",dt)
@@ -1661,6 +1689,7 @@ func _enemy(e: Dictionary, dt: float) -> void:
 	e.face = 1 if dx>0 else -1
 	var gap: float = REACH[e.kind]
 	var speed: float = RUN[e.kind]*e.stride*(1.0+(sector-1)*0.018)
+	var initial:=Vector2(e.x,e.depth)
 	var old_z:float=e.depth
 	var lane:=Assault.lane(e,h,seconds,dx,gap)
 	var side_speed:=speed*(.64 if absf(dx)>gap else .87)
@@ -1680,7 +1709,10 @@ func _enemy(e: Dictionary, dt: float) -> void:
 			e.x+=(1 if e.x>other.x else -1)*dt*32.0
 			e.depth=clampf(e.depth+(1 if e.id>other.id else -1)*dt*24.0,FAR,NEAR)
 	var leap:bool=e.kind=="imp" and e.seq%2==0 and absf(dx)>gap and absf(dx)<108 and absf(e.depth-h.depth)<53
-	var blocked:bool=e.kind=="mage" and field.barrier(_at(e)-Vector2(0,49),_at(h)-Vector2(0,32))!=Vector2.INF
+	var from:=Vector2(initial.x,GROUND+initial.y-49)
+	var aim:=_at(h)-Vector2(0,33)
+	var cut_off:=field.through_car(from,aim,initial.y,h.depth)
+	var blocked:bool=cut_off or (e.kind=="mage" and field.barrier(from,aim,initial.y,h.depth)!=Vector2.INF)
 	var can_reach:bool=leap or (absf(dx)<gap and (e.kind in ["mage","boss"] or absf(e.depth-h.depth)<21))
 	if blocked:
 		moving_dir=e.face
@@ -1697,15 +1729,27 @@ func _enemy(e: Dictionary, dt: float) -> void:
 			Assault.lock_on(e,h,leap)
 			e.target=clampf(e.target,14,LENGTH-14)
 		moving_dir=0
-	e.x=clampf(e.x+moving_dir*speed*dt,14,LENGTH-14)
-	_animate(e,"run" if moving_dir!=0 or absf(old_z-e.depth)>.01 else "idle",dt)
+	var next:=Vector2(clampf(e.x+moving_dir*speed*dt,14,LENGTH-14),e.depth)
+	if cut_off or (moving_dir==e.face and e.wind<=0):
+		var goal:=Vector2(h.x,h.depth)
+		var corner:=field.detour(initial,goal)
+		if not corner.is_equal_approx(goal):
+			next=initial.move_toward(corner,speed*dt)
+			if absf(next.x-initial.x)>.01: e.face=signi(roundi((next.x-initial.x)*100.))
+	var resolved:=field.slide(initial,next)
+	e.x=resolved.x
+	e.depth=resolved.y
+	if e.wind>0 and e.get("move_type","")=="leap":
+		var landing:=field.slide(resolved,Vector2(e.target,e.lock_z))
+		e.target=landing.x
+		e.lock_z=landing.y
+	_animate(e,"run" if absf(initial.x-e.x)>.01 or absf(old_z-e.depth)>.01 else "idle",dt)
 
 func _land_leap(e:Dictionary,dt:float)->void:
 	e.leap_t=minf(.255,e.leap_t+dt)
 	var t:float=e.leap_t/.255
 	var u:=smoothstep(0.0,1.0,t)
-	e.x=lerpf(e.sx,e.target,u)
-	e.depth=lerpf(e.sz,e.lock_z,u)
+	field.move_actor(e,Vector2(lerpf(e.sx,e.target,u),lerpf(e.sz,e.lock_z,u)))
 	e.y=GROUND-34.0*4*t*(1-t)
 	_animate(e,"attack",dt)
 	if t<1.0: return
@@ -1716,7 +1760,7 @@ func _land_leap(e:Dictionary,dt:float)->void:
 	var volume:Array=Assault.marks(e)[0]
 	for h in actors:
 		if h.y<=GROUND-48 or not Assault.inside(h,volume[0],volume[1]): continue
-		if h.cover>=0 and field.separates(h.x,e.sx,h.depth): continue
+		if field.protected_from(h,e.sx,e.sz): continue
 		_harm(h,DAMAGE.imp+mini(3,int(sector/4)))
 	_shock(_foot(e),volume[1],RED)
 	combat_fx.dust(_foot(e),Vector2(e.face,0),1.3)
@@ -1756,6 +1800,7 @@ func _cast(e: Dictionary) -> void:
 			2:
 				var end_x := _dash_end(e)
 				for h in actors:
+					if field.through_car(_center(e),_origin(h),e.depth,h.depth): continue
 					if h.x>=minf(e.x,end_x)-19 and h.x<=maxf(e.x,end_x)+19 and h.y>GROUND-52 and absf(h.depth-e.depth)<24:
 						_harm(h,n)
 				_effect("sweep",Vector2(e.x,GROUND+e.depth-38),RED,0.21,Vector2(end_x,GROUND+e.depth-38))
@@ -1779,7 +1824,7 @@ func _cast(e: Dictionary) -> void:
 		var volume:Array=Assault.marks(e)[0]
 		for h in actors:
 			if h.y<=GROUND-48 or not Assault.inside(h,volume[0],volume[1]): continue
-			if h.cover>=0 and field.separates(h.x,e.x,h.depth): continue
+			if field.protected_from(h,e.x,e.depth): continue
 			_harm(h,n)
 		var at:=Vector2(volume[0])+Vector2(0,GROUND)
 		if slam:
@@ -1791,7 +1836,7 @@ func _cast(e: Dictionary) -> void:
 			_effect("rake",at,RED,.24,Vector2(e.face*volume[1].x,volume[1].y))
 
 func _dash_end(e: Dictionary) -> float:
-	return clampf(e.target+e.face*64,20,LENGTH-20)
+	return field.slide(Vector2(e.x,e.depth),Vector2(clampf(e.target+e.face*64,20,LENGTH-20),e.depth)).x
 
 func _column(x: float, radius: float, n: int,z:=0.0,deep:=26.0) -> void:
 	var half:=Vector2(radius,deep)
@@ -1810,29 +1855,60 @@ func _aimed_bolt(origin:Vector2,e:Dictionary,altitude:float,speed:float,n:int)->
 func _bolt(p: Vector2, v: Vector2, n: int, kind: String,z:=0.0,dz:=0.0) -> void:
 	bolts.append({"p":p,"v":v,"damage":n,"kind":kind,"life":5.2,"depth":z,"dz":dz})
 
+# Fraction of the current travel segment at which the orb enters the
+# character volume. Crouching changes the silhouette, never the road geometry.
+func _orb_hit(h:Dictionary,p:Vector2,q:Vector2,z:float,next_z:float)->float:
+	if h.hp<=0: return INF
+	var height:=42. if h.crouch and not h.peek else 76.
+	var begin:=Vector3(p.x,p.y,z)
+	var delta:=Vector3(q.x,q.y,next_z)-begin
+	var low:=Vector3(h.x-21,h.y+h.depth-height,h.depth-20)
+	var high:=Vector3(h.x+21,h.y+h.depth+8,h.depth+20)
+	var first:=0.
+	var last:=1.
+	for k in 3:
+		if absf(delta[k])<.000001:
+			if begin[k]<low[k] or begin[k]>high[k]: return INF
+			continue
+		var a:float=(low[k]-begin[k])/delta[k]
+		var c:float=(high[k]-begin[k])/delta[k]
+		first=maxf(first,minf(a,c))
+		last=minf(last,maxf(a,c))
+		if first>last: return INF
+	return first
+
 func _projectiles(dt: float) -> void:
 	for i in range(bolts.size()-1,-1,-1):
 		var b := bolts[i]
 		var before:Vector2=b.p
+		var depth:float=b.depth
 		b.p += b.v*dt
 		b.depth+=b.dz*dt
+		b.life -= dt
 		if b.kind=="orb":
-			var contact:=field.barrier(before,b.p)
-			if contact!=Vector2.INF:
-				combat_fx.spark(contact,-b.v.normalized())
+			var wall:=field.barrier(before,b.p,depth,b.depth)
+			var first:=INF if wall==Vector2.INF else before.distance_to(wall)/maxf(.00001,before.distance_to(b.p))
+			var victim:={}
+			for h in actors:
+				var t:=_orb_hit(h,before,b.p,depth,b.depth)
+				if t<first:
+					first=t
+					victim=h
+			if not victim.is_empty():
+				var at:=before.lerp(b.p,first)
+				_harm(victim,b.damage)
+				_ring(at.x,at.y,PURPLE,29)
 				bolts.remove_at(i)
 				continue
-		b.life -= dt
-		for h in actors:
-			if h.hp<=0 or absf(b.p.x-h.x)>21:
+			if wall!=Vector2.INF:
+				combat_fx.spark(wall,-b.v.normalized())
+				bolts.remove_at(i)
 				continue
-			if absf(b.depth-h.depth)>20 or b.p.y<h.y+h.depth-(42 if h.crouch and not h.peek else 76) or b.p.y>h.y+h.depth+8:
-				continue
-			_harm(h,b.damage)
-			if b.kind=="orb":
-				b.life = 0
-				_ring(b.p.x,b.p.y,PURPLE,29)
-				break
+		else:
+			for h in actors:
+				if h.hp<=0 or absf(b.p.x-h.x)>21: continue
+				if absf(b.depth-h.depth)>20 or b.p.y<h.y+h.depth-(42 if h.crouch and not h.peek else 76) or b.p.y>h.y+h.depth+8: continue
+				_harm(h,b.damage)
 		if b.life<=0 or b.p.x< -80 or b.p.x>LENGTH+80:
 			bolts.remove_at(i)
 
@@ -1895,7 +1971,8 @@ func _draw() -> void:
 	# The footprint controls order, independent of a jump's current height.
 	var layer:=[]
 	for i in field.boxes.size():
-		if _visible(field.boxes[i].get_center().x,-90): layer.append([field.row(i),0,i])
+		if field.boxes[i].end.x>=view.x-10 and field.boxes[i].position.x<=view.x+view_width+10:
+			layer.append([field.row(i),0,i])
 	if not extracting:
 		for i in depots.size():
 			if _visible(depots[i],-110): layer.append([depot_depth(i),1,i])
@@ -1984,9 +2061,9 @@ func _draw_agent(i:int)->void:
 			# gameplay ray remains untouched and cover close to the hands wins.
 			var target:Vector2=_world_cursor() if i==active and not autoplay else origin+h.aim*560.
 			var ray:=source.direction_to(target)
-			var clear:=field.barrier(origin,source)==Vector2.INF
+			var clear:=field.shot_barrier(h,origin,source)==Vector2.INF
 			if clear and (target-source).dot(h.aim)>0.:
-				var mark:=_laser_end(source,ray)
+				var mark:=_laser_end(source,ray,h)
 				if (mark-source).dot(ray)>0.:
 					Sights.beam(self,source-view,mark-view,source.distance_squared_to(mark)<959.*959.,i==active)
 

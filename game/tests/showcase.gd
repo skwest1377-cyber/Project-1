@@ -77,7 +77,7 @@ class Tag extends Node2D:
 	var font:Font
 	func _draw():
 		if title.is_empty(): return
-		var length:=maxi(282,ceili(font.get_string_size(desc,HORIZONTAL_ALIGNMENT_LEFT,-1,17).x)+40)
+		var length:=maxi(282,ceili(maxf(font.get_string_size(desc,HORIZONTAL_ALIGNMENT_LEFT,-1,17).x,font.get_string_size(title,HORIZONTAL_ALIGNMENT_LEFT,-1,18).x))+40)
 		draw_rect(Rect2(37,93,length,67),Color("061322e8"))
 		draw_rect(Rect2(37,93,4,67),Color("7cebcd"))
 		draw_string(font,Vector2(55,118),title,HORIZONTAL_ALIGNMENT_LEFT,-1,18,Color("7cebcd"))

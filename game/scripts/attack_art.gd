@@ -99,7 +99,7 @@ static func warn(b,e:Dictionary,view:Vector2)->void:
 		if type=="sigil": _ribbon(b,p,point,42,t,col)
 		else:
 			var goal:=point-Vector2(0,33)
-			var hit:Vector2=b.field.barrier(p+view,goal+view)
+			var hit:Vector2=b.field.barrier(p+view,goal+view,e.depth,e.lock_z)
 			_ribbon(b,p,goal if hit==Vector2.INF else hit-view,0,t,col)
 	elif e.kind=="boss":
 		match int(e.pattern):

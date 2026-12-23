@@ -2,7 +2,18 @@
 
 [웹 실행](https://pacific-rift.vercel.app) · `docs/`는 0.9.0 Web 빌드, `game/`은 0.9.0 Godot 프로젝트입니다.
 
-Windows x86-64 · Godot 4.8 stable · GL Compatibility
+Godot 4.8 stable · WebGL 2 · Windows x86-64
+
+[0.9.0 변경 내역](CHANGELOG_0.9.0.md) · [플레이 가이드](플레이가이드.md)
+
+브라우저에서는 키보드와 마우스를 사용하세요. 저장 데이터는 브라우저별로 관리됩니다. Windows용 음악 변환기는 웹 빌드에 포함되지 않습니다.
+
+웹 빌드를 갱신하려면 Web 내보내기 템플릿을 설치한 뒤 저장소 루트에서 다음 명령을 실행하세요. Vercel은 `docs/` 폴더를 배포합니다.
+
+```sh
+godot --headless --path game --import
+godot --headless --path game --export-release Web ../docs/index.html
+```
 
 ## 개발 실행
 
@@ -13,6 +24,25 @@ Windows x86-64 · Godot 4.8 stable · GL Compatibility
 - `soundtrack_ui.gd`에서 보관함과 곡 배정표를 제어합니다. `music_library.gd`는 파일 경로와 29개 구간을 별도 파일에 보관합니다. 0은 메인 공용, 2n−1은 섹터 n의 전투, 2n은 보스전입니다. `music_decoder.gd`가 로컬에서 변환하고 `soundtrack.gd`가 믹스와 곡 전환을 관리합니다.
 - `radio.gd`에서 전투 UI를 제어합니다. `battle.gd`에서 라디오가 열릴 때만 월드 경과 시간을 0.25배로 처리합니다.
 - `compile_us_map.py`는 기존 미국 지도를 다시 생성할 때 사용하는 선택 도구입니다. 실행과 내보내기에는 필요하지 않습니다.
+
+## 0.9.0 지상 장비 패치
+
+- `game/art/ground/Armor_near.png`의 군용 13종과 `Police_near.png`의 경찰·SWAT 5종을 엄폐 차량으로 사용합니다. `vehicle_art.gd`가 좌우 프레임을 1대1 크기로 그립니다. 배경 주행에는 원경, 배경에 정차한 군용 차량에는 중경 프레임을 씁니다. 플레이용 빌드에서 이전 정면 축소 시트는 제외합니다.
+- `vehicle_layout.gd`는 원정 시드로 주차 자리를 정합니다. 전체 그림 사이에 최소 322픽셀을 남기고 임무·보급·탈출 지점과 워싱턴 D.C. 호위 구간을 비웁니다. 차량 주변의 작은 엄폐물도 정리합니다. 저장 형식은 유지하며, 기존 원정을 불러오면 해당 시드에 새 배치를 적용합니다.
+- `combat_field.gd`는 차체의 바닥 면적을 양방향 이동, 대시, 점프, 적 이동과 넉백에 공통 적용합니다. 발 중심을 기준으로 가로 13픽셀, 깊이 6픽셀의 여유를 둡니다. 구간의 첫 충돌 시점에서 막힌 축만 멈추므로 모서리에서 사선으로 이동할 수 있습니다. 이전 저장 위치가 차체 안에 있을 때는 가장 가까운 유효 경계에서 시작합니다.
+- 차체 양 끝 23픽셀 이내, 깊이 차 15픽셀 이내에서는 자동 엄폐합니다. 측면에서는 깊이 차 32픽셀 이내에서 웅크릴 때 엄폐합니다. `detour`는 동료 AI와 지상 악마가 가까운 차량을 먼저 우회하도록 안내합니다. 비행형 악마는 공중으로 이동합니다.
+- `battle.gd`와 `combat_field.gd`는 사격과 레이저의 화면상 방향을 유지하며 차체의 가로 범위, 높이, 깊이와 동시에 겹치는 첫 접촉점을 찾습니다. 같은 측면을 따라가는 탄과 차체 반대편을 겨눈 탄을 구분합니다. 심령술사 구체는 프레임마다 이동한 구간에서 차체와 대원 중 먼저 닿은 쪽에 충돌합니다. 대원의 엄폐 상태가 구체의 경로에 영향을 주지 않습니다.
+- `traffic_bravo.gd`는 원정 시드로 구역별 차량과 지원 차량을 섞습니다. 3~5대로 이뤄진 대열은 오른쪽으로 이동하며 마지막 차가 나간 뒤 6.5~13.5초를 기다립니다. 주행 위치, 간격, 순서와 대열 속도는 매회 다시 정합니다. 차체·바퀴·경광등에 같은 위치를 적용하고 생성한 메시를 재사용합니다. 전투 난수와 주행 난수는 분리합니다.
+- 게임 실행에 원본 ZIP은 필요하지 않습니다. 군용 시트를 교체할 때만 `python compile_ground.py Pacific_Rift_Ground_V2.zip`을 사용하세요. 경찰·SWAT 시트는 `tests/police_art.gd`로 다시 만들 수 있습니다.
+
+```sh
+godot --headless --path game --import
+godot --headless --path game --script res://tests/ground_check.gd
+godot --headless --path game --script res://tests/convoy_check.gd
+godot --headless --path game --script res://tests/ground_sheet.gd
+```
+
+`ground_check.gd`는 11개 구역의 3,300가지 배치와 18종의 차량 충돌·사격·엄폐, 웅크리기 직전과 직후의 투사체, 두 대원의 합류 및 넘기 제한을 검사합니다. `convoy_check.gd`는 11개 구역에서 서로 다른 원정 두 개씩을 4분간 모의 실행합니다. 오른쪽 이동, 대열 간 휴지기, 차종 구성과 간격, 시점 이동 중의 애니메이션을 검사합니다. `ground_demo.gd`와 `convoy_demo.gd`는 임시 프로필과 고정된 원정 시드를 사용합니다. 별도 테스트 환경에서 실행하세요. 이전 0.9.0 원정 저장본을 복사해 테스트 폴더의 `PacificRift/checks/previous090.json`에 두고 실행 파일 뒤에 `-- --verify --resume-fixture`를 붙이면 통합 검사에 저장본 재개가 포함됩니다.
 
 ## 0.9.0 전투와 조준
 

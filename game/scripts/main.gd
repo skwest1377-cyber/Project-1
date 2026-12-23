@@ -150,8 +150,9 @@ func _env(zone:int) -> void:
 	view.size=Vector2i(768,432) if zone>0 else Vector2i(640,360)
 	bg.visible=zone>=0
 	view.render_target_update_mode=SubViewport.UPDATE_ALWAYS if zone>=0 else SubViewport.UPDATE_DISABLED
-	if zone>=0 and zone!=current_env:
-		scenery.setup(zone)
+	var traffic_ticket:=int(p.get("run",{}).get("seed",0)) if zone>=4 else 0
+	if zone>=0 and (zone!=current_env or traffic_ticket!=scenery.road_seed):
+		scenery.setup(zone,traffic_ticket)
 		current_env=zone
 	if zone>=0: scenery.camera_view(0,0,640)
 
@@ -764,7 +765,7 @@ func _brief() -> void:
 	_txt(195,244,GOALS[sector-1],24,WHITE,false,886)
 	_txt(195,292,"위협 개체     "+Atlas.BOSSES[sector-1]+"       /       연합 지원     "+TOOLS[p.support],20,CYAN,false,886)
 	_rect(195,349,884,1,BORDER)
-	var controls=["%s%s%s%s 또는 방향키  ·  8방향 이동      %s  소생 2초 / 철수 요청 1초"%[_key(KEY_W),_key(KEY_A),_key(KEY_S),_key(KEY_D),_key(KEY_X)],"%s   실시간 가방      %s   특성 선택      %s   엄폐      %s   넘기      %s   교대"%[_key(KEY_I),_key(KEY_G),_key(KEY_CTRL),_key(KEY_SPACE),_key(KEY_TAB)],"보급지 5곳에서 탄창과 부품을 받으세요. 가방을 열어도 전투는 계속됩니다."]
+	var controls=["%s%s%s%s 또는 방향키  ·  8방향 이동      %s  소생 2초 / 철수 요청 1초"%[_key(KEY_W),_key(KEY_A),_key(KEY_S),_key(KEY_D),_key(KEY_X)],"%s   실시간 가방      %s   특성 선택      %s   엄폐      %s   넘기(차량 제외)      %s   교대"%[_key(KEY_I),_key(KEY_G),_key(KEY_CTRL),_key(KEY_SPACE),_key(KEY_TAB)],"보급지 5곳에서 탄창과 부품을 받으세요. 가방을 열어도 전투는 계속됩니다." if sector<=3 else "차량은 위아래로 우회  ·  앞뒤 자동 엄폐  ·  측면은 웅크려 엄폐"]
 	for i in 3: _txt(195,374+i*39,controls[i],20,WHITE,false,884)
 	_txt(406,540,"선발   /   "+NAMES[lead],17,SOFT)
 	_btn(762,518,317,65,"작전 개시    >", "start",1,26)
@@ -834,7 +835,7 @@ func _info() -> void:
 				_txt(x+142,479,["미국 네이비씰 소속 상사","왕국 기사단 소속 기사"][i],17,CYAN)
 				_txt(x+142,511,["낯선 전장에서도 침착함을 잃지 않는다.","자신의 고향과 동료를 끝까지 지킨다."][i],17,SOFT)
 		1:
-			var a=[[_key(KEY_W)+_key(KEY_A)+_key(KEY_S)+_key(KEY_D)+"  /  ↑←↓→","기지 · 전장 8방향 이동"],[_pair(KEY_SPACE,KEY_SHIFT),"점프 · 넘기  /  회피"],[_key(KEY_CTRL),"웅크리기 · 엄폐"],["좌클릭  /  우클릭","총기 사격·검격  /  조준·단검"],[_key(KEY_F),"브래들리 근접  /  히카리 방어"],[_pair(KEY_1,KEY_2)+"  /  "+_key(KEY_3),"주 / 보조 / 나이프"],[_pair(KEY_R,KEY_V),"탄창 교체  /  상태 확인"],[_key(KEY_B),"MK18 연속·단발 전환"],[_key(KEY_TAB),"활성 대원 교대"],[_key(KEY_X),"소생 2초 · 철수 요청 1초"],[_pair(KEY_Q,KEY_E),"합류 / 사수 · 기지 시설 이용"],[_key(KEY_T),"지점 우선 방어 6초"],[_key(KEY_C),"연합 지원  /  원정당 1회"],[_pair(KEY_I,KEY_G),"가방 · 탄창 / 보급지 특성"],["M  /  H  /  "+_key(KEY_J),"기지 지도  /  조작법  /  라디오"],["ESC  /  F11","일시정지  /  전체 화면"]]
+			var a=[[_key(KEY_W)+_key(KEY_A)+_key(KEY_S)+_key(KEY_D)+"  /  ↑←↓→","기지 · 전장 8방향 이동"],[_pair(KEY_SPACE,KEY_SHIFT),"점프 · 넘기(차량 제외)  /  회피"],[_key(KEY_CTRL),"웅크리기 · 차량 측면 엄폐"],["좌클릭  /  우클릭","총기 사격·검격  /  조준·단검"],[_key(KEY_F),"브래들리 근접  /  히카리 방어"],[_pair(KEY_1,KEY_2)+"  /  "+_key(KEY_3),"주 / 보조 / 나이프"],[_pair(KEY_R,KEY_V),"탄창 교체  /  상태 확인"],[_key(KEY_B),"MK18 연속·단발 전환"],[_key(KEY_TAB),"활성 대원 교대"],[_key(KEY_X),"소생 2초 · 철수 요청 1초"],[_pair(KEY_Q,KEY_E),"합류 / 사수 · 기지 시설 이용"],[_key(KEY_T),"지점 우선 방어 6초"],[_key(KEY_C),"연합 지원  /  원정당 1회"],[_pair(KEY_I,KEY_G),"가방 · 탄창 / 보급지 특성"],["M  /  H  /  "+_key(KEY_J),"기지 지도  /  조작법  /  라디오"],["ESC  /  F11","일시정지  /  전체 화면"]]
 			for i in a.size():
 				var x=109+535*int(i/8)
 				var y=254+40*(i%8)
